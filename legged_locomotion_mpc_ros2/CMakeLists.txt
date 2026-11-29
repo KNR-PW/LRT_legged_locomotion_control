@@ -35,6 +35,7 @@ set(THIS_PACKAGE_DEPENDS
   contact_msgs
   legged_locomotion_msgs
   ocs2_ros_interfaces
+  convex_plane_decomposition_msgs
 )
 
 foreach(Dependency IN ITEMS ${THIS_PACKAGE_DEPENDS})

@@ -28,6 +28,7 @@
   <depend>contact_msgs</depend>
   <depend>legged_locomotion_msgs</depend>
   <depend>ocs2_ros_interfaces</depend>
+  <depend>convex_plane_decomposition_msgs</depend>
 
   <export>
     <build_type>ament_cmake</build_type>

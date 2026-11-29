@@ -13,8 +13,7 @@
 
 #include <terrain_model/planar_model/PlanarFactoryFunctions.hpp>
 #include <terrain_model/planar_model/PlanarTerrainModel.hpp>
-#include <terrain_model/segmented_planes_model/SegmentedPlanesFactoryFunctions.hpp>
-#include <terrain_model/segmented_planes_model/SegmentedPlanesTerrainModel.hpp>
+#include <terrain_model/segmented_planes_model/SegmentedPlanesMessageConversion.hpp>
 
 #include <floating_base_model/FactoryFunctions.hpp>
 #include <floating_base_model/AccessHelperFunctions.hpp>
@@ -202,20 +201,6 @@ namespace legged_locomotion_mpc_ros2
       + modelSettings_.endEffectorSixDofNames.size();
 
     /**
-     * Prepare decompostion pipeline for segmented terrain model
-     */
-
-    // Get default decomposition pipeline config (for now at least)
-    convex_plane_decomposition::PlaneDecompositionPipeline::Config config;
-
-    {
-      // Terrain callback might be running in parallel (reconfiguration)
-      std::lock_guard<std::mutex> lock(terrainMutex_);
-      decompositionPipelinePtr_ = std::make_shared<
-        convex_plane_decomposition::PlaneDecompositionPipeline>(config);
-    }
-
-    /**
      * Create subsciber and publishers
      */
 
@@ -257,8 +242,9 @@ namespace legged_locomotion_mpc_ros2
     auto terrainSubscriptionOptions = rclcpp::SubscriptionOptions();
     terrainSubscriptionOptions.callback_group = terrainCallbackGroup_;
 
-    const std::string terrainTopic = "/elevation";
-    terrainSubscriber_ = this->create_subscription<grid_map_msgs::msg::GridMap>(
+    // Planar terrain from the plane decomposition node (convex_plane_decomposition_ros)
+    const std::string terrainTopic = "/planar_terrain";
+    terrainSubscriber_ = this->create_subscription<convex_plane_decomposition_msgs::msg::PlanarTerrain>(
       terrainTopic, QoS(1).reliable().keep_last(1), 
       std::bind(&LeggedLocomotionMpcControllerNode::updateSegmentedTerrain, this, std::placeholders::_1),
       terrainSubscriptionOptions);
@@ -1094,68 +1080,22 @@ namespace legged_locomotion_mpc_ros2
   }
 
   void LeggedLocomotionMpcControllerNode::updateSegmentedTerrain(
-    grid_map_msgs::msg::GridMap::UniquePtr gridMap)
+    convex_plane_decomposition_msgs::msg::PlanarTerrain::UniquePtr planarTerrain)
   {
     // Runs in own callback group, in parallel to activation and deactivation.
-    // Decomposition is slow, so terrainMutex_ is only held to get pipeline and hand over terrain
-    std::shared_ptr<convex_plane_decomposition::PlaneDecompositionPipeline> decompositionPipeline;
-    {
-      std::lock_guard<std::mutex> lock(terrainMutex_);
-      decompositionPipeline = decompositionPipelinePtr_;
-    }
-
-    if(!decompositionPipeline) return;
-
-    // Terrain is not transformed, it has to be already in the world frame
-    if(gridMap->header.frame_id != modelSettings_.worldLinkName)
-    {
-      RCLCPP_ERROR_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
-        "Ignored elevation map with frame %s, expected %s",
-        gridMap->header.frame_id.c_str(), modelSettings_.worldLinkName.c_str());
-      return;
-    }
-
-    // Make gridMap object
-    grid_map::GridMap elevationMap;
-
-    if(!GridMapRosConverter::fromMessage(*gridMap, elevationMap,
-      {terrain_model::elevationLayerName}, true, false))
-    {
-      RCLCPP_ERROR(this->get_logger(),
-        "Error during GridMapRosConverter::fromMessage()!");
-      return;
-    }
-
-    // Keep previous terrain if the new one can not be used
-    if(!elevationMap.get(terrain_model::elevationLayerName).array().isFinite().any())
-    {
-      RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
-        "Ignored elevation map without any finite value");
-      return;
-    }
-
-    std::unique_ptr<terrain_model::SegmentedPlanesTerrainModel> terrainModel;
+    // Model creation (distance field) is slow, so terrainMutex_ is only held to hand over terrain
+    std::unique_ptr<TerrainModel> terrainModel;
     try
     {
-      decompositionPipeline->update(std::move(elevationMap),
-        terrain_model::elevationLayerName);
-
-      auto planarTerrain = decompositionPipeline->movePlanarTerrain();
-
-      if(planarTerrain.planarRegions.empty())
-      {
-        RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
-          "Ignored elevation map without any planar region");
-        return;
-      }
-
-      terrainModel = std::make_unique<terrain_model::SegmentedPlanesTerrainModel>(
-        std::move(planarTerrain), modelSettings_.worldLinkName);
+      // Terrain is not transformed, it has to be already in the world frame.
+      // Distance field is used by the swing trajectory planner
+      terrainModel = createSegmentedPlanesTerrainModel(*planarTerrain, modelSettings_.worldLinkName, true);
     }
     catch(const std::exception& e)
     {
+      // Keep previous terrain if the new one can not be used
       RCLCPP_ERROR_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
-        "Ignored elevation map, plane decomposition failed: %s", e.what());
+        "Ignored planar terrain: %s", e.what());
       return;
     }
 

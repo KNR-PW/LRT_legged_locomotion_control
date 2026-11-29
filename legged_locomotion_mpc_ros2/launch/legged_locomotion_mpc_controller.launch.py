@@ -20,7 +20,7 @@ Activation needs odometry from the state estimator and joint states, so the esti
 has to be active before (legged_locomotion_control_sim.launch.py does it in the right order).
 
 Inputs:  joint states, odometry (state estimator), contacts, /command_twist, /gait_parameters,
-         /swing_parameters, /base_external_wrench, /elevation
+         /swing_parameters, /base_external_wrench, /planar_terrain (convex_plane_decomposition_ros)
 Outputs: /mpc_policy for the whole body controller, or joint trajectory for the robot
          with use_mrt_control:=true
 """

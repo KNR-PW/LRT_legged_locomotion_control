@@ -36,7 +36,6 @@
 #include <terrain_model/core/TerrainModel.hpp>
 
 #include <pinocchio/fwd.hpp>
-#include <convex_plane_decomposition/PlaneDecompositionPipeline.h>
 
 #include <legged_locomotion_mpc/common/MpcSolutionMonitor.hpp>
 #include <legged_locomotion_mpc/robot_interface/LeggedLoopshapingInterface.hpp>
@@ -61,7 +60,7 @@
 #include <legged_locomotion_msgs/msg/swing_parameters.hpp>
 #include <legged_locomotion_msgs/msg/mpc_policy.hpp>
 
-#include <grid_map_ros/GridMapRosConverter.hpp>
+#include <convex_plane_decomposition_msgs/msg/planar_terrain.hpp>
 
 namespace legged_locomotion_mpc_ros2
 {
@@ -104,8 +103,9 @@ namespace legged_locomotion_mpc_ros2
       void updateExternalWrench(
         const geometry_msgs::msg::WrenchStamped::ConstSharedPtr externalWrench);
 
+      // Planar terrain from the plane decomposition node (convex_plane_decomposition_ros)
       void updateSegmentedTerrain(
-        grid_map_msgs::msg::GridMap::UniquePtr gridMap);
+        convex_plane_decomposition_msgs::msg::PlanarTerrain::UniquePtr planarTerrain);
 
       // MRT timer callback (MRT control), evaluates policy and sends joint trajectory
       void sendJointTrajectory();
@@ -200,7 +200,7 @@ namespace legged_locomotion_mpc_ros2
       // Start time of the last sent policy (MPC time), set by MPC thread (policy mode only)
       std::atomic<ocs2::scalar_t> lastPolicyTime_{0.0};
 
-      // Terrain processing is slow, separate group so it does not block MRT timer
+      // Terrain model creation (distance field) is slow, separate group so it does not block MRT timer
       rclcpp::CallbackGroup::SharedPtr terrainCallbackGroup_;
       std::mutex terrainMutex_;
 
@@ -208,7 +208,7 @@ namespace legged_locomotion_mpc_ros2
       rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr jointStateSubscriber_;
       rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odometrySubscriber_;
       rclcpp::Subscription<contact_msgs::msg::Contacts>::SharedPtr contactsSubscriber_;
-      rclcpp::Subscription<grid_map_msgs::msg::GridMap>::SharedPtr terrainSubscriber_;
+      rclcpp::Subscription<convex_plane_decomposition_msgs::msg::PlanarTerrain>::SharedPtr terrainSubscriber_;
       
       // Command subscribers
       rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr commandTwistSubscriber_;
@@ -272,10 +272,6 @@ namespace legged_locomotion_mpc_ros2
       ocs2::benchmark::RepeatedTimer mpcBenchmarkTimer_;
       ocs2::benchmark::RepeatedTimer mrtBenchmarkTimer_;
       ocs2::benchmark::RepeatedTimer policyBenchmarkTimer_;
-
-      // Decomposition pipeline for segmented terrain model, pointer guarded by terrainMutex_.
-      // Shared, so terrain callback can use it without holding terrainMutex_
-      std::shared_ptr<convex_plane_decomposition::PlaneDecompositionPipeline> decompositionPipelinePtr_;
   };  
 } // namespace legged_locomotion_mpc_ros2
 

@@ -71,7 +71,7 @@ base_planner_static_settings
 
   maximumBaseVerticalVelocity 0.2
 
-  maximumYawRate 1.0
+  maximumYawRate 2.0
   
   nominalBaseWidthLateral 0.55
 
