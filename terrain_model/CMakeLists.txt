@@ -23,6 +23,7 @@ set(THIS_PACKAGE_DEPENDS
     grid_map_sdf
     pcl_ros
     convex_plane_decomposition_ros
+    convex_plane_decomposition_msgs
 )
 
 set(FLAGS
@@ -49,6 +50,7 @@ add_library(${PROJECT_NAME}
   src/segmented_planes_model/SegmentedPlanesTerrainModel.cpp
   src/segmented_planes_model/SegmentedPlanesFactoryFunctions.cpp
   src/segmented_planes_model/SegmentedPlanesGridMapUtils.cpp
+  src/segmented_planes_model/SegmentedPlanesMessageConversion.cpp
 
 )
 
@@ -124,6 +126,10 @@ if(BUILD_TESTING)
   ament_add_gtest(test_${PROJECT_NAME}_segmentedPlanesSignedDistanceField test/testSegmentedPlanesSignedDistanceField.cpp)
   ament_target_dependencies(test_${PROJECT_NAME}_segmentedPlanesSignedDistanceField ${THIS_PACKAGE_DEPENDS})
   target_link_libraries(test_${PROJECT_NAME}_segmentedPlanesSignedDistanceField ${PROJECT_NAME})
+
+  ament_add_gtest(test_${PROJECT_NAME}_segmentedPlanesMessageConversion test/testSegmentedPlanesMessageConversion.cpp)
+  ament_target_dependencies(test_${PROJECT_NAME}_segmentedPlanesMessageConversion ${THIS_PACKAGE_DEPENDS})
+  target_link_libraries(test_${PROJECT_NAME}_segmentedPlanesMessageConversion ${PROJECT_NAME})
 
 endif()
 

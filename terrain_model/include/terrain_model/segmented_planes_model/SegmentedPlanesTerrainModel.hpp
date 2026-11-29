@@ -20,7 +20,9 @@ namespace terrain_model
    * Terrain model made of segmented planar regions. Outside of the grid map (and when
    * there are no planar regions) terrain is flat ground at the height of the nearest map
    * edge, taken from the ground layer (see SegmentedPlanesGridMapUtils.hpp).
-   * Only elevation and ground layers of the grid map are kept.
+   * Only elevation and ground layers of the grid map are kept. Signed distance field is the
+   * most expensive part of the construction, it can be skipped when it is not needed
+   * (getSignedDistanceField() returns nullptr then).
    */
   class SegmentedPlanesTerrainModel : public TerrainModel
   {
@@ -28,11 +30,13 @@ namespace terrain_model
 
       SegmentedPlanesTerrainModel(
         const convex_plane_decomposition::PlanarTerrain& planarTerrain, 
-        std::string referenceFrameName = "world");
+        std::string referenceFrameName = "world",
+        bool computeSignedDistanceField = true);
 
       SegmentedPlanesTerrainModel(
         convex_plane_decomposition::PlanarTerrain&& planarTerrain, 
-        std::string referenceFrameName = "world");
+        std::string referenceFrameName = "world",
+        bool computeSignedDistanceField = true);
 
       ~SegmentedPlanesTerrainModel() override = default;
 
@@ -58,6 +62,7 @@ namespace terrain_model
         const vector3_t& positionInWorld,
         std::function<ocs2::scalar_t(const vector3_t&)> penaltyFunction) const override;
 
+      /** nullptr when the model was created without signed distance field */
       const SignedDistanceField* getSignedDistanceField() const override;
 
       vector3_t getSmoothedPosition(const vector2_t& positionXYInWorld) const override;

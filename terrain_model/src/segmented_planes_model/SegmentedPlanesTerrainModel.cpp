@@ -61,17 +61,21 @@ namespace terrain_model
   /******************************************************************************************************/
   /******************************************************************************************************/
   SegmentedPlanesTerrainModel::SegmentedPlanesTerrainModel(
-    const PlanarTerrain& planarTerrain, std::string referenceFrameName):
-      SegmentedPlanesTerrainModel(PlanarTerrain(planarTerrain), std::move(referenceFrameName)) {}
+    const PlanarTerrain& planarTerrain, std::string referenceFrameName,
+    bool computeSignedDistanceField):
+      SegmentedPlanesTerrainModel(PlanarTerrain(planarTerrain), std::move(referenceFrameName),
+        computeSignedDistanceField) {}
 
   /******************************************************************************************************/
   /******************************************************************************************************/
   /******************************************************************************************************/
   SegmentedPlanesTerrainModel::SegmentedPlanesTerrainModel(
-    PlanarTerrain&& planarTerrain, std::string referenceFrameName):
+    PlanarTerrain&& planarTerrain, std::string referenceFrameName,
+    bool computeSignedDistanceField):
       TerrainModel(std::move(referenceFrameName)),
       planarTerrain_(makeSharedTerrain(std::move(planarTerrain), referenceFrameName_)),
-      signedDistanceField_(makeSignedDistanceField(planarTerrain_->gridMap)),
+      signedDistanceField_(computeSignedDistanceField ? 
+        makeSignedDistanceField(planarTerrain_->gridMap) : nullptr),
       elevationData_(&planarTerrain_->gridMap.get(elevationLayerName)),
       groundData_(&planarTerrain_->gridMap.get(groundLayerName)) {}
 
