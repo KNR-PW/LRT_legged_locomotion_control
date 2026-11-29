@@ -19,6 +19,7 @@
   <exec_depend>legged_whole_body_control_ros2</exec_depend>
   <exec_depend>legged_state_estimator</exec_depend>
   <exec_depend>legged_state_estimator_ros2</exec_depend>
+  <exec_depend>convex_plane_decomposition_ros</exec_depend>
 
   <!-- Launch files -->
   <exec_depend>launch</exec_depend>

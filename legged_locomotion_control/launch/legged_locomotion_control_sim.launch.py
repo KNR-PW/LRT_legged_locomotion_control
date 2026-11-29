@@ -26,6 +26,10 @@ State estimator, whole body controller and MPC controller, activated in this ord
 All nodes are configured at start. Every node is activated only once, after its own
 deactivation it has to be activated by hand (ros2 lifecycle set <node> activate).
 With use_wbc:=false MPC sends joint trajectory to the robot (MRT control) and WBC is not started.
+
+With use_planar_terrain:=true the plane decomposition node (convex_plane_decomposition_ros) segments
+the elevation map (elevation_topic, in the world frame) into planes, MPC and state estimator use its
+/planar_terrain. Without it MPC uses flat ground at z = 0 and the estimator ground normals are z.
 """
 
 from launch import LaunchDescription
@@ -35,6 +39,7 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, NotSubstitution, PathJoinSubstitution
 
+from launch_ros.actions import Node
 from launch_ros.event_handlers import OnStateTransition
 from launch_ros.events.lifecycle import ChangeState, StateTransition
 from launch_ros.events.matchers import matches_node_name
@@ -115,7 +120,34 @@ def generate_launch_description():
         DeclareLaunchArgument('initial_x', default_value='0.0', description='Initial base x [m]'),
         DeclareLaunchArgument('initial_y', default_value='0.0', description='Initial base y [m]'),
         DeclareLaunchArgument('initial_z', default_value='0.0', description='Initial base z [m]'),
+        DeclareLaunchArgument(
+            'use_planar_terrain', default_value='false',
+            description='Start plane decomposition node, MPC and estimator use /planar_terrain'),
+        DeclareLaunchArgument(
+            'elevation_topic', default_value='/elevation',
+            description='Elevation map (grid_map_msgs/GridMap) for the plane decomposition node'),
     ]
+
+    # Plane decomposition of the elevation map, its /planar_terrain is used by MPC and estimator.
+    # Pipeline parameters from convex_plane_decomposition_ros, terrain is published in the world frame
+    decomposition_config = PathJoinSubstitution([FindPackageShare('convex_plane_decomposition_ros'), 'config'])
+    planar_terrain = Node(
+        package='convex_plane_decomposition_ros',
+        executable='convex_plane_decomposition_ros_node',
+        name='convex_plane_decomposition_ros_node',
+        output='screen',
+        parameters=[
+            PathJoinSubstitution([decomposition_config, 'parameters.yaml']),
+            PathJoinSubstitution([decomposition_config, 'node.yaml']),
+            {
+                'use_sim_time': True,
+                'elevation_topic': LaunchConfiguration('elevation_topic'),
+                'target_frame_id': 'world',
+                'frequency': 10.0,
+                'planar_terrain_layers': ['elevation', 'smooth_planar'],
+            },
+        ],
+        condition=IfCondition(LaunchConfiguration('use_planar_terrain')))
 
     estimator = package_launch(
         'legged_state_estimator_ros2', 'legged_state_estimator.launch.py', {
@@ -142,4 +174,4 @@ def generate_launch_description():
         })
 
     # Registered before nodes are started, so no transition is missed
-    return LaunchDescription(arguments + [activation_sequencer(), estimator, wbc, mpc])
+    return LaunchDescription(arguments + [activation_sequencer(), planar_terrain, estimator, wbc, mpc])
