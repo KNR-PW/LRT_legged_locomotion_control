@@ -37,18 +37,30 @@ namespace legged_state_estimator
     loadData::loadStdVector(filename, fieldName + ".contactFrames", 
       settings.contact_frames, verbose);
 
-    // Optional, point or surface contacts when not set
-    if(pt.get_child_optional(fieldName + ".contactSphereRadii"))
+    // One radius for each contact frame, 0.0 for point or surface contacts
+    loadData::loadStdVector(filename, fieldName + ".contactSphereRadii", 
+      settings.contact_sphere_radii, verbose);
+    if(settings.contact_sphere_radii.size() != settings.contact_frames.size())
     {
-      loadData::loadStdVector(filename, fieldName + ".contactSphereRadii", 
-        settings.contact_sphere_radii, verbose);
-      if(settings.contact_sphere_radii.size() != settings.contact_frames.size())
-      {
-        throw std::invalid_argument("[LeggedStateEstimator] contactSphereRadii size is "
-          + std::to_string(settings.contact_sphere_radii.size()) + ", but should be "
-          + std::to_string(settings.contact_frames.size()));
-      }
+      throw std::invalid_argument("[LeggedStateEstimator] contactSphereRadii size is "
+        + std::to_string(settings.contact_sphere_radii.size()) + ", but should be "
+        + std::to_string(settings.contact_frames.size()));
     }
+
+    // Liftoff anticipation, required (threshold 0.0 disables it)
+    if(!pt.get_child_optional(fieldName + ".liftoffVelocityThreshold") ||
+       !pt.get_child_optional(fieldName + ".liftoffSamples") ||
+       !pt.get_child_optional(fieldName + ".liftoffNoiseVelocity"))
+    {
+      throw std::invalid_argument("[LeggedStateEstimator] liftoffVelocityThreshold, liftoffSamples and "
+        "liftoffNoiseVelocity must be set (0.0 threshold or noise velocity disables it)");
+    }
+    loadData::loadPtreeValue(pt, settings.liftoff_velocity_threshold, 
+      fieldName + ".liftoffVelocityThreshold", verbose);
+    loadData::loadPtreeValue(pt, settings.liftoff_samples, 
+      fieldName + ".liftoffSamples", verbose);
+    loadData::loadPtreeValue(pt, settings.liftoff_noise_velocity, 
+      fieldName + ".liftoffNoiseVelocity", verbose);
 
     loadData::loadPtreeValue(pt, settings.use_contact_estimator, 
       fieldName + ".useContactEstimator", verbose);

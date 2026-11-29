@@ -11,6 +11,18 @@ legged_state_estimator
     [3] RR_foot
   }
 
+  contactSphereRadii
+  {
+    [0] 0.01
+    [1] 0.02
+    [2] 0.03
+    [3] 0.0
+  }
+
+  liftoffVelocityThreshold 0.1
+  liftoffSamples 3
+  liftoffNoiseVelocity 0.01
+
   useContactEstimator true
 
   contactEstimatorSettings

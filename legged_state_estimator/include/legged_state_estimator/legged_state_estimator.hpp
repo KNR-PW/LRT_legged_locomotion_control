@@ -318,6 +318,20 @@ namespace legged_state_estimator
     ///
     const std::vector<vector3_t>& getGroundNormals() const;
 
+    ///
+    /// @return const reference to the contact states used by the last correction
+    /// (contact index -> in contact), from the contact estimator or updateContacts(),
+    /// without end effectors that lift off (liftoff anticipation).
+    ///
+    const std::map<int, bool>& getContactStates() const;
+
+    ///
+    /// @brief Position of the contact frame expressed in the world frame, from the
+    /// estimated IMU pose and the joint positions of the last correction.
+    /// @param[in] contact Contact index.
+    ///
+    vector3_t getContactPositionEstimate(const int contact) const;
+
     EIGEN_MAKE_ALIGNED_OPERATOR_NEW
 
   private:
@@ -409,6 +423,22 @@ namespace legged_state_estimator
     // (world frame), rotation of the end effector relative to the IMU at the previous correction,
     // contact state at the previous correction
     std::vector<ocs2::scalar_t> contact_sphere_radii_;
+
+    /// Contact states from updateContacts() or the contact estimator, given to the filter by setContactInputs()
+    void setContactInputs(const std::vector<std::pair<int, bool>>& contacts);
+
+    /// Ends contacts of end effectors moving away from the ground (see LeggedStateEstimatorSettings)
+    void anticipateLiftoff(const ocs2::scalar_t dt);
+
+    // Liftoff anticipation: input contact states, liftoff detections (until the input contact state is reset),
+    // corrections in a row above the threshold and contact positions relative to the IMU of previous correction
+    std::vector<bool> contact_inputs_;
+    std::vector<bool> liftoff_detected_;
+    std::vector<int> liftoff_samples_above_;
+    std::vector<vector3_t> previous_contact_positions_in_imu_;
+    std::vector<bool> previous_contact_positions_valid_;
+    // Velocities of end effectors away from the ground of the last correction (0 when moving towards it)
+    std::vector<ocs2::scalar_t> contact_normal_velocities_;
     std::vector<vector3_t> rolling_offsets_;
     std::vector<matrix3_t> previous_contact_rotations_;
     std::vector<bool> previous_rolling_contacts_;

@@ -48,7 +48,7 @@ namespace
     settings.base_frame = "base_link";
     settings.imu_frame = "imu_link";
     settings.contact_frames = {"left_foot", "right_foot"};
-    if(radius >= 0.0) settings.contact_sphere_radii = {radius, radius};
+    settings.contact_sphere_radii = {radius, radius};
     settings.contact_position_noise = 0.001;
     settings.contact_rotation_noise = 0.01;
     settings.sampling_time = IMU_PERIOD;
@@ -136,23 +136,18 @@ TEST(LeggedStateEstimatorRollingTest, rollingIsCompensatedAboutBothHorizontalAxe
   }
 }
 
-TEST(LeggedStateEstimatorRollingTest, zeroRadiusIsPointContact)
-{
-  // Empty radii and zero radii are the same (default: point or surface contacts)
-  const Result defaultRadii = roll("0 1 0", vector3_t::UnitY(), -1.0);
-  const Result zeroRadii = roll("0 1 0", vector3_t::UnitY(), 0.0);
-  EXPECT_LT((defaultRadii.positionError - zeroRadii.positionError).norm(), 1e-12);
-}
-
 TEST(LeggedStateEstimatorRollingTest, wrongRadii)
 {
   const std::string urdf = writeUrdf("0 1 0");
-  auto negative = settings(-1.0); negative.contact_sphere_radii = {0.03, -0.01};
+  auto negative = settings(0.0); negative.contact_sphere_radii = {0.03, -0.01};
   EXPECT_THROW(LeggedStateEstimator(urdf, negative), std::invalid_argument);
-  auto notFinite = settings(-1.0); notFinite.contact_sphere_radii = {0.03, std::numeric_limits<scalar_t>::quiet_NaN()};
+  auto notFinite = settings(0.0); notFinite.contact_sphere_radii = {0.03, std::numeric_limits<scalar_t>::quiet_NaN()};
   EXPECT_THROW(LeggedStateEstimator(urdf, notFinite), std::invalid_argument);
-  auto wrongSize = settings(-1.0); wrongSize.contact_sphere_radii = {0.03};
+  auto wrongSize = settings(0.0); wrongSize.contact_sphere_radii = {0.03};
   EXPECT_THROW(LeggedStateEstimator(urdf, wrongSize), std::invalid_argument);
+  // Radii are required, 0.0 for point contacts
+  auto empty = settings(0.0); empty.contact_sphere_radii.clear();
+  EXPECT_THROW(LeggedStateEstimator(urdf, empty), std::invalid_argument);
 }
 
 TEST(LeggedStateEstimatorRollingTest, radiiLoader)
@@ -161,15 +156,36 @@ TEST(LeggedStateEstimatorRollingTest, radiiLoader)
   {
     const std::string path = (std::filesystem::temp_directory_path() / "legged_state_estimator_rolling_test.info").string();
     std::ofstream file(path);
-    file << "legged_state_estimator\n{\n  contactFrames\n  {\n    [0] left_foot\n    [1] right_foot\n  }\n" << radii << "}\n";
+    file << "legged_state_estimator\n{\n  contactFrames\n  {\n    [0] left_foot\n    [1] right_foot\n  }\n"
+         << "  liftoffVelocityThreshold 0.0\n  liftoffSamples 1\n  liftoffNoiseVelocity 0.0\n" << radii << "}\n";
     file.close();
     return loadLeggedStateEstimatorSettings(path, "legged_state_estimator", false);
   };
 
-  EXPECT_TRUE(load("").contact_sphere_radii.empty());
+  EXPECT_THROW(load(""), std::invalid_argument);
   const auto loaded = load("  contactSphereRadii\n  {\n    [0] 0.035\n    [1] 0.0\n  }\n");
   ASSERT_EQ(loaded.contact_sphere_radii.size(), 2);
   EXPECT_EQ(loaded.contact_sphere_radii[0], 0.035);
   EXPECT_EQ(loaded.contact_sphere_radii[1], 0.0);
   EXPECT_THROW(load("  contactSphereRadii\n  {\n    [0] 0.035\n  }\n"), std::invalid_argument);
+}
+
+TEST(LeggedStateEstimatorRollingTest, contactStatesAndPositions)
+{
+  LeggedStateEstimator estimator(writeUrdf("0 1 0"), settings(RADIUS));
+  const vector3_t basePosition(1.0, -2.0, LEG_LENGTH + RADIUS);
+  estimator.init(basePosition, vector4_t(0.0, 0.0, 0.0, 1.0));
+  estimator.updateImu(vector3_t::Zero(), vector3_t(0.0, 0.0, PLUS_GRAVITY_VALUE), 0.0);
+  estimator.updateContacts({{0, true}, {1, false}}, 0.0);
+  estimator.correct(vector_t::Zero(2), vector_t::Zero(2), vector_t::Zero(2), 0.0);
+
+  const auto& contacts = estimator.getContactStates();
+  ASSERT_EQ(contacts.size(), 2u);
+  EXPECT_TRUE(contacts.at(0));
+  EXPECT_FALSE(contacts.at(1));
+
+  // Contact frames (sphere centers) are below the hip joints of the left and right leg
+  EXPECT_LT((estimator.getContactPositionEstimate(0) - (basePosition + vector3_t(0.0, 0.2, -LEG_LENGTH))).norm(), 1e-6);
+  EXPECT_LT((estimator.getContactPositionEstimate(1) - (basePosition + vector3_t(0.0, -0.2, -LEG_LENGTH))).norm(), 1e-6);
+  EXPECT_THROW(estimator.getContactPositionEstimate(2), std::invalid_argument);
 }

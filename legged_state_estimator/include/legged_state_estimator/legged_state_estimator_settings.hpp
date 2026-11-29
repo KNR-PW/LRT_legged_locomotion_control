@@ -77,9 +77,33 @@ namespace legged_state_estimator
       /// @brief Radii of spherical end effectors [m], in order of contact_frames. Contact frame has to be
       /// in the center of the sphere. In contact the sphere rolls without slipping, so its center moves
       /// (rotation x radius * ground normal), the estimator compensates it. 0.0: point or surface (6 DoF)
-      /// contact, the contact frame does not move in contact. Empty: all 0.0 (optional in settings file).
+      /// contact, the contact frame does not move in contact. One radius for each contact frame (required).
       ///
       std::vector<ocs2::scalar_t> contact_sphere_radii;
+
+      ///
+      /// @brief Liftoff anticipation: contact of an end effector ends when its velocity along the ground
+      /// normal in the world frame (from the estimated IMU velocity and the kinematics) is greater than
+      /// this threshold [m/s] for liftoff_samples corrections in a row, also when the contact state is still
+      /// set. Contact sensors and contact estimators detect liftoff late, the rising end effector would move
+      /// the base estimate down. Contact is given again after the contact state was reset. 0.0: disabled.
+      /// Required in settings file.
+      ///
+      ocs2::scalar_t liftoff_velocity_threshold = 0.0;
+
+      ///
+      /// @brief Number of corrections in a row with velocity above liftoff_velocity_threshold, at least 1.
+      /// Required in settings file.
+      ///
+      int liftoff_samples = 1;
+
+      ///
+      /// @brief Soft liftoff anticipation: position noise of the kinematics of an end effector in contact is
+      /// multiplied by 1 + (v / liftoff_noise_velocity)^2, v is its velocity away from the ground [m/s] (as for
+      /// liftoff_velocity_threshold, 0 when it moves towards the ground). Rising end effector moves the
+      /// base estimate less before its contact ends. 0.0: disabled. Required in settings file.
+      ///
+      ocs2::scalar_t liftoff_noise_velocity = 0.0;
 
       ///
       /// @brief Flag if contact estimator is used, or contact flags are given by external system

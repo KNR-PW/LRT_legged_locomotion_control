@@ -48,6 +48,7 @@ namespace
     settings.base_frame = "base_link";
     settings.imu_frame = "imu_link";
     settings.contact_frames = {"left_foot", "right_foot"};
+    settings.contact_sphere_radii = {0.0, 0.0};
     settings.use_contact_estimator = false;
     settings.contact_position_noise = 0.01;
     settings.contact_rotation_noise = 0.01;

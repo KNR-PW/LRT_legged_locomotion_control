@@ -64,16 +64,12 @@ namespace legged_state_estimator
         "[LeggedStateEstimator] invalid argment: initial gyroscope and accelerometer bias noises must be positive");
     }
 
-    // Point or surface contacts when not set
+    // One radius for each contact, 0.0 for point or surface contacts
     contact_sphere_radii_ = settings.contact_sphere_radii;
-    if(contact_sphere_radii_.empty())
-    {
-      contact_sphere_radii_.assign(robot_model_.numContacts(), 0.0);
-    }
     if(contact_sphere_radii_.size() != robot_model_.numContacts())
     {
       throw std::invalid_argument(
-        "[LeggedStateEstimator] invalid argment: contact_sphere_radii.size() must be 0 or " + std::to_string(robot_model_.numContacts()));
+        "[LeggedStateEstimator] invalid argment: contact_sphere_radii.size() must be " + std::to_string(robot_model_.numContacts()));
     }
     for(const scalar_t radius: contact_sphere_radii_)
     {
@@ -83,6 +79,21 @@ namespace legged_state_estimator
           "[LeggedStateEstimator] invalid argment: contact sphere radii must be finite and not negative");
       }
     }
+    if(!std::isfinite(settings.liftoff_velocity_threshold) || settings.liftoff_velocity_threshold < 0.0 ||
+       settings.liftoff_samples < 1 ||
+       !std::isfinite(settings.liftoff_noise_velocity) || settings.liftoff_noise_velocity < 0.0)
+    {
+      throw std::invalid_argument(
+        "[LeggedStateEstimator] invalid argment: liftoff velocity threshold and noise velocity must be finite "
+        "and not negative, liftoff samples at least 1");
+    }
+    contact_inputs_.assign(robot_model_.numContacts(), false);
+    liftoff_detected_.assign(robot_model_.numContacts(), false);
+    liftoff_samples_above_.assign(robot_model_.numContacts(), 0);
+    previous_contact_positions_in_imu_.assign(robot_model_.numContacts(), vector3_t::Zero());
+    previous_contact_positions_valid_.assign(robot_model_.numContacts(), false);
+    contact_normal_velocities_.assign(robot_model_.numContacts(), 0.0);
+
     rolling_offsets_.assign(robot_model_.numContacts(), vector3_t::Zero());
     previous_contact_rotations_.assign(robot_model_.numContacts(), matrix3_t::Identity());
     previous_rolling_contacts_.assign(robot_model_.numContacts(), false);
@@ -153,6 +164,11 @@ namespace legged_state_estimator
     contacts_available_ = false;
     std::fill(rolling_offsets_.begin(), rolling_offsets_.end(), vector3_t::Zero());
     std::fill(previous_rolling_contacts_.begin(), previous_rolling_contacts_.end(), false);
+    std::fill(contact_inputs_.begin(), contact_inputs_.end(), false);
+    std::fill(liftoff_detected_.begin(), liftoff_detected_.end(), false);
+    std::fill(liftoff_samples_above_.begin(), liftoff_samples_above_.end(), 0);
+    std::fill(previous_contact_positions_valid_.begin(), previous_contact_positions_valid_.end(), false);
+    std::fill(contact_normal_velocities_.begin(), contact_normal_velocities_.end(), 0.0);
 
     if(contact_estimator_ptr_)
     {
@@ -240,7 +256,7 @@ namespace legged_state_estimator
     if(contact_estimator_ptr_)
     {
       contact_estimator_ptr_->update(robot_model_, lpf_tauJ_.getEstimate());
-      inekf_.setContacts(contact_estimator_ptr_->getContactState());
+      setContactInputs(contact_estimator_ptr_->getContactState());
     }
 
     correctKinematics(dt);
@@ -281,7 +297,7 @@ namespace legged_state_estimator
 
     processJointMeasurements(qJ, dqJ, tauJ, dt);
 
-    inekf_.setContacts(contacts);
+    setContactInputs(contacts);
 
     correctKinematics(dt);
     restoreEstimates();
@@ -356,7 +372,7 @@ namespace legged_state_estimator
     }
 
     // Contact states are used by the following corrections
-    inekf_.setContacts(contacts);
+    setContactInputs(contacts);
     last_contacts_time_ = time;
     contacts_available_ = true;
   }
@@ -381,7 +397,7 @@ namespace legged_state_estimator
     if(contact_estimator_ptr_)
     {
       contact_estimator_ptr_->update(robot_model_, lpf_tauJ_.getEstimate());
-      inekf_.setContacts(contact_estimator_ptr_->getContactState());
+      setContactInputs(contact_estimator_ptr_->getContactState());
     }
 
     correctKinematics(dt);
@@ -647,6 +663,77 @@ namespace legged_state_estimator
   /******************************************************************************************************/
   /******************************************************************************************************/
   /******************************************************************************************************/
+  void LeggedStateEstimator::setContactInputs(const std::vector<std::pair<int, bool>>& contacts)
+  {
+    // Contacts that are not given keep their states (as in the filter)
+    for(const auto& [contact_id, in_contact]: contacts)
+    {
+      if(contact_id >= 0 && contact_id < robot_model_.numContacts())
+      {
+        contact_inputs_[contact_id] = in_contact;
+      }
+    }
+    inekf_.setContacts(contacts);
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  void LeggedStateEstimator::anticipateLiftoff(const scalar_t dt)
+  {
+    const InEKFState& state = inekf_.getState();
+    const matrix3_t& imu_rotation = state.getRotation();
+    const vector3_t imu_gyro_local = imu_raw_.template head<3>() - state.getGyroscopeBias();
+    const matrix3_t imu_rotation_transposed = robot_model_.getImuRotation().transpose();
+    const scalar_t threshold = settings_.liftoff_velocity_threshold;
+
+    std::vector<std::pair<int, bool>> contacts;
+    contacts.reserve(robot_model_.numContacts());
+
+    for(int  i = 0;  i < robot_model_.numContacts(); ++i)
+    {
+      // Kinematics is computed with identity root, contact position relative to the IMU in the IMU frame
+      const vector3_t contact_in_imu = imu_rotation_transposed
+        * (robot_model_.getContactPosition(i) - robot_model_.getImuPosition());
+
+      // Velocity of the end effector in the world frame: IMU velocity, base rotation and joint motion
+      const bool velocity_valid = previous_contact_positions_valid_[i] && dt > 0.0;
+      scalar_t normal_velocity = 0.0;
+      if(velocity_valid)
+      {
+        const vector3_t velocity = state.getVelocity() + imu_rotation * (imu_gyro_local.cross(contact_in_imu)
+          + (contact_in_imu - previous_contact_positions_in_imu_[i]) / dt);
+        const vector3_t ground_normal = ground_normals_.empty() ? vector3_t::UnitZ() : ground_normals_[i];
+        normal_velocity = velocity.dot(ground_normal);
+      }
+      previous_contact_positions_in_imu_[i] = contact_in_imu;
+      previous_contact_positions_valid_[i] = true;
+      contact_normal_velocities_[i] = std::max(normal_velocity, 0.0);
+
+      // Detection is kept until the input contact state is reset (next touchdown)
+      if(!contact_inputs_[i])
+      {
+        liftoff_detected_[i] = false;
+        liftoff_samples_above_[i] = 0;
+      }
+      else if(threshold > 0.0)
+      {
+        liftoff_samples_above_[i] = (velocity_valid && normal_velocity > threshold) ? liftoff_samples_above_[i] + 1 : 0;
+        if(liftoff_samples_above_[i] >= settings_.liftoff_samples)
+        {
+          liftoff_detected_[i] = true;
+        }
+      }
+
+      contacts.emplace_back(i, contact_inputs_[i] && !liftoff_detected_[i]);
+    }
+
+    inekf_.setContacts(contacts);
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
   void LeggedStateEstimator::updateRollingOffsets(const scalar_t dt)
   {
     const InEKFState& state = inekf_.getState();
@@ -694,6 +781,7 @@ namespace legged_state_estimator
   /******************************************************************************************************/
   void LeggedStateEstimator::correctKinematics(const scalar_t dt)
   {
+    anticipateLiftoff(dt);
     updateRollingOffsets(dt);
 
     // Contact positions must be expressed in the IMU frame (frame of the InEKF state). Contact point of rolling
@@ -708,6 +796,14 @@ namespace legged_state_estimator
         - state_rotation_transposed * rolling_offsets_[i]);
 
       scalar_t contact_cov = contact_position_cov;
+
+      // Soft liftoff anticipation, end effector moving away from the ground is trusted less
+      if(settings_.liftoff_noise_velocity > 0.0)
+      {
+        const scalar_t velocity_ratio = contact_normal_velocities_[i] / settings_.liftoff_noise_velocity;
+        contact_cov *= 1.0 + velocity_ratio * velocity_ratio;
+      }
+
       if(contact_estimator_ptr_)
       {
         contact_cov += contact_estimator_ptr_->getContactForceCovariance()[i];
@@ -795,6 +891,36 @@ namespace legged_state_estimator
   const std::vector<vector3_t>& LeggedStateEstimator::getGroundNormals() const
   {
     return ground_normals_;
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  const std::map<int, bool>& LeggedStateEstimator::getContactStates() const
+  {
+    return inekf_.getContacts();
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  vector3_t LeggedStateEstimator::getContactPositionEstimate(const int contact) const
+  {
+    if(contact < 0 || contact >= robot_model_.numContacts())
+    {
+      throw std::invalid_argument(
+        "[LeggedStateEstimator] invalid argment: contact index must be in [0, " 
+        + std::to_string(robot_model_.numContacts()) + ")");
+    }
+
+    // Kinematics is computed with a root that is not the estimated one, contact position relative to the
+    // IMU in the IMU frame does not depend on it (the same as in kinematic corrections)
+    const matrix3_t imu_rotation_transposed = robot_model_.getImuRotation().transpose();
+    const vector3_t contact_in_imu = imu_rotation_transposed
+      * (robot_model_.getContactPosition(contact) - robot_model_.getImuPosition());
+
+    const InEKFState& state = inekf_.getState();
+    return state.getPosition() + state.getRotation() * contact_in_imu;
   }
 
   /******************************************************************************************************/
