@@ -51,7 +51,7 @@ namespace legged_whole_body_control
     private:
 
       Task formulateWeightedTask();
-      Task formulateConstraints();
+      Task formulateConstraints(ocs2::scalar_t time);
 
       std::unique_ptr<proxsuite::proxqp::dense::QP<ocs2::scalar_t>> qpSolver_;
 

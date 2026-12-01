@@ -27,6 +27,7 @@
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <sstream>
 #include <unordered_set>
 #include <vector>
 
@@ -37,6 +38,24 @@
 
 namespace legged_whole_body_control 
 {
+  namespace
+  {
+    const char* statusName(proxsuite::proxqp::QPSolverOutput status)
+    {
+      using proxsuite::proxqp::QPSolverOutput;
+      switch(status)
+      {
+        case QPSolverOutput::PROXQP_SOLVED: return "SOLVED";
+        case QPSolverOutput::PROXQP_MAX_ITER_REACHED: return "MAX_ITER_REACHED";
+        case QPSolverOutput::PROXQP_PRIMAL_INFEASIBLE: return "PRIMAL_INFEASIBLE";
+        case QPSolverOutput::PROXQP_SOLVED_CLOSEST_PRIMAL_FEASIBLE: return "SOLVED_CLOSEST_PRIMAL_FEASIBLE";
+        case QPSolverOutput::PROXQP_DUAL_INFEASIBLE: return "DUAL_INFEASIBLE";
+        case QPSolverOutput::PROXQP_NOT_RUN: return "NOT_RUN";
+      }
+      return "UNKNOWN";
+    }
+  } // namespace
+
   
   using namespace ocs2;
   using namespace floating_base_model;
@@ -64,7 +83,7 @@ namespace legged_whole_body_control
 
     // Stacked tasks always have (rows x numberOfDecisionVariables_) matrices, as expected by the solver
     const Task weightedTask = formulateWeightedTask();
-    const Task constraints = formulateConstraints();
+    const Task constraints = formulateConstraints(time);
 
     constexpr double infinity = std::numeric_limits<scalar_t>::infinity();
 
@@ -89,6 +108,7 @@ namespace legged_whole_body_control
     if(!H.allFinite() || !g.allFinite() || !a.allFinite() || !constraints.b_.allFinite()
       || !d.allFinite() || !constraints.f_.allFinite())
     {
+      failureReason_ = "QP data is not finite";
       return false;
     }
 
@@ -123,11 +143,23 @@ namespace legged_whole_body_control
     if(qpSolver_->results.info.status != proxqp::QPSolverOutput::PROXQP_SOLVED
       || !qpSolver_->results.x.allFinite())
     {
+      const auto& info = qpSolver_->results.info;
+      std::ostringstream reason;
+      reason << "QP solver status " << statusName(info.status)
+             << (qpSolver_->results.x.allFinite() ? "" : " (solution not finite)")
+             << ", iterations " << info.iter << ", primal residual " << info.pri_res
+             << ", dual residual " << info.dua_res << ", constraints: " << equalityConstraintsDimension
+             << " equality, " << inequalityConstraintsDimension << " inequality"
+             << (dimensionsChanged ? ", solver recreated" : "");
+      failureReason_ = reason.str();
       qpSolver_.reset();
       return false;
     }
 
+    failureReason_.clear();
     currentResult_ = qpSolver_->results.x;
+    solutionTime_ = time;
+    solutionAvailable_ = true;
     return true;
   }
 
@@ -170,7 +202,7 @@ namespace legged_whole_body_control
   /******************************************************************************************************/
   /******************************************************************************************************/
   /******************************************************************************************************/
-  Task WeightedWbc::formulateConstraints()
+  Task WeightedWbc::formulateConstraints(ocs2::scalar_t time)
   {
     std::vector<Task> tasks;
     tasks.reserve(MAX_TASK_NUMBER);
@@ -197,6 +229,11 @@ namespace legged_whole_body_control
     if(settings_.useFrictionConeTask)
     {
       constraints.emplace_back(tasks.emplace_back(formulateFrictionConeTask()));
+    }
+
+    if(settings_.useTorqueRateLimitsTask)
+    {
+      constraints.emplace_back(tasks.emplace_back(formulateTorqueRateLimitsTask(time)));
     }
 
     return Task::stack(constraints, numberOfDecisionVariables_);

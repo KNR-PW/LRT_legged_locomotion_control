@@ -113,6 +113,8 @@ if(BUILD_TESTING)
 
     ament_add_gtest(${PROJECT_NAME}_test
         test/SettingsTest.cpp
+        test/RollingContactTest.cpp
+        test/TorqueRateLimitsTest.cpp
     )
     ament_target_dependencies(${PROJECT_NAME}_test ${THIS_PACKAGE_DEPENDS})
     target_link_libraries(${PROJECT_NAME}_test ${PROJECT_NAME})

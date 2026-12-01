@@ -26,6 +26,10 @@ TEST(WbcBaseSettingsTest, loader)
   EXPECT_TRUE(settings.endEffectorSixDofNames[0] == "LFF_link");
   EXPECT_TRUE(settings.endEffectorSixDofNames[1] == "LRF_link");
 
+  ASSERT_EQ(settings.contactSphereRadii.size(), 2u);
+  EXPECT_NEAR(settings.contactSphereRadii[0], 0.01, eps);
+  EXPECT_NEAR(settings.contactSphereRadii[1], 0.02, eps);
+
   EXPECT_TRUE(settings.useDynamicsTask == true);
   EXPECT_TRUE(settings.useBaseTrackingTask == true);
   EXPECT_TRUE(settings.useEndEffectorsTrackingTask == true);
@@ -34,6 +38,8 @@ TEST(WbcBaseSettingsTest, loader)
   EXPECT_TRUE(settings.useKinematicContactTask == false);
   EXPECT_TRUE(settings.useFrictionConeTask == true);
   EXPECT_TRUE(settings.useTorqueRegularizationTask == true);
+  EXPECT_TRUE(settings.useTorqueRateLimitsTask == true);
+  EXPECT_NEAR(settings.torqueRateLimitsSettings.maximumTorqueRate, 1234.0, eps);
 
   const vector3_t trueBaseLinearFeedForward     = vector3_t{0.1, 0.2, 0.3};
   const vector3_t trueBaseLinearProportional    = vector3_t{0.4, 0.5, 0.6};

@@ -66,6 +66,13 @@ namespace legged_whole_body_control
       {
         ocs2::scalar_t frictionCoefficient = 0.5;
       };
+
+      struct TorqueRateLimitsTaskSettings
+      {
+        // Maximum change of joint torques per second [Nm/s], must be positive. Change between two
+        // solutions is maximumTorqueRate / desiredFrequency (one WBC period)
+        ocs2::scalar_t maximumTorqueRate = 0.0;
+      };
     
       struct Settings
       {
@@ -74,6 +81,11 @@ namespace legged_whole_body_control
       
         std::vector<std::string> endEffectorThreeDofNames;
         std::vector<std::string> endEffectorSixDofNames;
+
+        // Radii of spherical 3 DoF end effectors [m] in endEffectorThreeDofNames order (required, 0.0: point
+        // contact), end effector frames are in sphere centers. Point touching the ground does not slip (sphere
+        // rolls) and contact force acts at this point. 6 DoF contacts do not roll
+        std::vector<ocs2::scalar_t> contactSphereRadii;
 
         bool useDynamicsTask = true;
         bool useBaseTrackingTask = true;
@@ -84,9 +96,14 @@ namespace legged_whole_body_control
         bool useFrictionConeTask = true;
         bool useTorqueRegularizationTask = false;
 
+        // Hard limit of joint torque changes since the last solution (removes torque jumps,
+        // e.g. at contact switches, forces are built up later)
+        bool useTorqueRateLimitsTask = false;
+
         BaseTrackingTaskSettings baseSettings;
         EndEffectorsTrackingTaskSettings endEffectorSettings;
         FrictionConeTaskSettings frictionConeSettings;
+        TorqueRateLimitsTaskSettings torqueRateLimitsSettings;
 
         ocs2::scalar_t desiredFrequency;
       };
@@ -132,6 +149,9 @@ namespace legged_whole_body_control
        */
       virtual bool calculate(ocs2::scalar_t time);
 
+      /** Reason of the last failure of calculate(), empty after a solved problem */
+      const std::string& getFailureReason() const;
+
    protected:
 
     void calculateMeasured();
@@ -146,6 +166,13 @@ namespace legged_whole_body_control
     Task formulateEndEffectorsTrackingTask() const;
     Task formulateContactForceTrackingTask() const;
     Task formulateTorqueRegularizationTask() const;
+
+    /**
+     * Joint torques within maximumTorqueRate / desiredFrequency (one WBC period) of the last solution,
+     * also when the observation time did not change or some problems were not solved. Empty task (no rows)
+     * before the first solution and when the last solution is older than 10 WBC periods (or newer than time)
+     */
+    Task formulateTorqueRateLimitsTask(ocs2::scalar_t time) const;
 
     size_t numberOfDecisionVariables_;
     
@@ -183,11 +210,23 @@ namespace legged_whole_body_control
     Eigen::Matrix<ocs2::scalar_t, 6, Eigen::Dynamic> baseJacobian_;
     vector6_t baseAccelerationBias_;
 
-    // End effector Jacobians and acceleration biases (\dot J u) in LOCAL_WORLD_ALIGNED frame
+    // Contact Jacobians and acceleration biases (\dot J u) in LOCAL_WORLD_ALIGNED frame: point touching
+    // the ground for spherical 3 DoF end effectors, end effector frame otherwise
     ocs2::matrix_t stackedJacobians_;
     ocs2::vector_t stackedAccelerationBiases_;
 
+    // Linear Jacobians and acceleration biases of 3 DoF end effector frames (swing tracking)
+    ocs2::matrix_t threeDofFrameJacobians_;
+    ocs2::vector_t threeDofFrameAccelerationBiases_;
+
     ocs2::vector_t currentResult_;
+
+    // Time of currentResult_ (set by the solver when a solution is accepted), used by torque rate limits
+    bool solutionAvailable_ = false;
+    ocs2::scalar_t solutionTime_ = 0.0;
+
+    // Set by the solver when the problem is not solved
+    std::string failureReason_;
 
     ocs2::matrix_t jointActuationMatrix_;
 

@@ -26,6 +26,7 @@
 #include <legged_whole_body_control/WbcBase.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <utility>
 #include <unordered_set>
@@ -39,6 +40,7 @@
 
 #include <ocs2_core/misc/LoadData.h>
 #include <ocs2_robotic_tools/common/RotationTransforms.h>
+#include <ocs2_robotic_tools/common/SkewSymmetricMatrix.h>
 
 #include <floating_base_model/AccessHelperFunctions.hpp>
 #include <floating_base_model/ModelHelperFunctions.hpp>
@@ -86,6 +88,9 @@ namespace legged_whole_body_control
       info_.generalizedCoordinatesNum);
     stackedAccelerationBiases_ = vector_t::Zero(3 * info_.numThreeDofContacts + 6 * info_.numSixDofContacts);
 
+    threeDofFrameJacobians_ = matrix_t::Zero(3 * info_.numThreeDofContacts, info_.generalizedCoordinatesNum);
+    threeDofFrameAccelerationBiases_ = vector_t::Zero(3 * info_.numThreeDofContacts);
+
     currentResult_ = vector_t::Zero(numberOfDecisionVariables_);
 
     // S^T: maps joint torques to generalized forces (nv x nj)
@@ -128,6 +133,15 @@ namespace legged_whole_body_control
       }
     }
 
+    // One radius for each 3 DoF end effector, 0.0 for point contacts
+    const auto& radii = settings_.contactSphereRadii;
+    if(radii.size() != info_.numThreeDofContacts || std::any_of(radii.cbegin(), radii.cend(),
+      [](scalar_t radius) { return !std::isfinite(radius) || radius < 0.0; }))
+    {
+      throw std::invalid_argument("[WbcBase]: Contact sphere radii must have one finite, not negative "
+        "radius for each 3 DoF end effector!");
+    }
+
     if(settings_.useEndEffectorsTrackingTask)
     {
       const auto& gains = settings_.endEffectorSettings;
@@ -139,6 +153,15 @@ namespace legged_whole_body_control
         || gains.angularDerivativeGain.size() != info_.numSixDofContacts)
       {
         throw std::invalid_argument("[WbcBase]: Number of end effector gains different than number of end effectors!");
+      }
+    }
+
+    if(settings_.useTorqueRateLimitsTask)
+    {
+      const scalar_t rate = settings_.torqueRateLimitsSettings.maximumTorqueRate;
+      if(!std::isfinite(rate) || !(rate > 0.0))
+      {
+        throw std::invalid_argument("[WbcBase]: Maximum torque rate must be finite and positive!");
       }
     }
 
@@ -278,6 +301,14 @@ namespace legged_whole_body_control
   /******************************************************************************************************/
   /******************************************************************************************************/
   /******************************************************************************************************/
+  const std::string& WbcBase::getFailureReason() const
+  {
+    return failureReason_;
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
   Eigen::Ref<const vector6_t> WbcBase::getEndEffectorWrench(size_t endEffectorIndex) const
   {
     assert(endEffectorIndex >= info_.numThreeDofContacts);
@@ -330,9 +361,27 @@ namespace legged_whole_body_control
       const size_t frameId = info_.endEffectorFrameIndices[i];
       jac.setZero();
       pinocchio::getFrameJacobian(model, data, frameId, rf, jac);
-      stackedJacobians_.block(3 * i, 0, 3, info_.generalizedCoordinatesNum) = jac.template topRows<3>();
-      stackedAccelerationBiases_.segment<3>(3 * i) = pinocchio::getFrameClassicalAcceleration(model,
-        data, frameId, rf).linear();
+      const pinocchio::Motion accelerationBias = pinocchio::getFrameClassicalAcceleration(model,
+        data, frameId, rf);
+
+      threeDofFrameJacobians_.middleRows<3>(3 * i) = jac.template topRows<3>();
+      threeDofFrameAccelerationBiases_.segment<3>(3 * i) = accelerationBias.linear();
+
+      stackedJacobians_.middleRows<3>(3 * i) = jac.template topRows<3>();
+      stackedAccelerationBiases_.segment<3>(3 * i) = accelerationBias.linear();
+
+      // Rolling sphere: velocity of the point touching the ground (radius below the center along the terrain
+      // normal) v_c + r * n x omega is zero and contact force acts at this point. This point moves on the sphere
+      // and stays at -r * n from the center, so derivative of the constraint is a_c + r * n x alpha
+      // (no centripetal term, unlike for a point fixed to the end effector)
+      const scalar_t radius = settings_.contactSphereRadii[i];
+      if(radius > 0.0)
+      {
+        const vector3_t normal = terrainNormals_.empty() ? vector3_t::UnitZ() : terrainNormals_[i];
+        const matrix3_t normalSkew = radius * skewSymmetricMatrix(normal);
+        stackedJacobians_.middleRows<3>(3 * i).noalias() += normalSkew * jac.template bottomRows<3>();
+        stackedAccelerationBiases_.segment<3>(3 * i).noalias() += normalSkew * accelerationBias.angular();
+      }
     }
 
     for (size_t i = info_.numThreeDofContacts;
@@ -679,8 +728,9 @@ namespace legged_whole_body_control
         vector3_t acceleration = ff.asDiagonal() * accelerationFeedForward;
         acceleration += kp.asDiagonal() * (positionDesired - positionMeasured);
         acceleration += kd.asDiagonal() * (velocityDesired - velocityMeasured);
-        a.block(3 * j, 0, 3, info_.generalizedCoordinatesNum) = stackedJacobians_.block(3 * i, 0, 3, info_.generalizedCoordinatesNum);
-        b.segment(3 * j, 3) = acceleration - stackedAccelerationBiases_.segment<3>(3 * i);
+        // Swing trajectories are trajectories of end effector frames (sphere centers)
+        a.block(3 * j, 0, 3, info_.generalizedCoordinatesNum) = threeDofFrameJacobians_.middleRows<3>(3 * i);
+        b.segment(3 * j, 3) = acceleration - threeDofFrameAccelerationBiases_.segment<3>(3 * i);
         j++;
       }
     }
@@ -784,6 +834,38 @@ namespace legged_whole_body_control
   /******************************************************************************************************/
   /******************************************************************************************************/
   /******************************************************************************************************/
+  Task WbcBase::formulateTorqueRateLimitsTask(scalar_t time) const
+  {
+    // Nothing to limit before the first solution and when it is outdated (e.g. after reactivation)
+    const scalar_t period = 1.0 / settings_.desiredFrequency;
+    constexpr scalar_t maximumSolutionAgePeriods = 10.0;
+    if(!solutionAvailable_ || time < solutionTime_ || time - solutionTime_ > maximumSolutionAgePeriods * period)
+    {
+      return Task(numberOfDecisionVariables_);
+    }
+
+    // Commands are sent once per WBC period, so the change is limited per solution: repeated observation
+    // times and unsolved problems (previous command kept) do not allow bigger changes.
+    // tau <= tau_prev + max_change, -tau <= -(tau_prev - max_change). Previous solution satisfies the
+    // torque limits, so both constraints together are always feasible
+    const scalar_t maximumChange = settings_.torqueRateLimitsSettings.maximumTorqueRate * period;
+    const size_t startIndex = info_.generalizedCoordinatesNum + 3 * info_.numThreeDofContacts + 6 * info_.numSixDofContacts;
+    const vector_t previousTorques = currentResult_.tail(info_.actuatedDofNum);
+
+    matrix_t d = matrix_t::Zero(2 * info_.actuatedDofNum, numberOfDecisionVariables_);
+    d.block(0, startIndex, info_.actuatedDofNum, info_.actuatedDofNum).setIdentity();
+    d.block(info_.actuatedDofNum, startIndex, info_.actuatedDofNum, info_.actuatedDofNum) =
+      -matrix_t::Identity(info_.actuatedDofNum, info_.actuatedDofNum);
+
+    vector_t f(2 * info_.actuatedDofNum);
+    f << previousTorques.array() + maximumChange, -(previousTorques.array() - maximumChange);
+
+    return Task(matrix_t(), vector_t(), std::move(d), std::move(f));
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
   Task WbcBase::formulateTorqueRegularizationTask() const
   {
     // Minimizes joint torques: [0 0 I] x = 0
@@ -849,6 +931,22 @@ namespace legged_whole_body_control
       }
     }
 
+    // One radius for each 3 DoF end effector, 0.0 for point contacts
+    loadData::loadStdVector(filename, fieldName + ".contactSphereRadii", settings.contactSphereRadii, verbose);
+    if(settings.contactSphereRadii.size() != endEffectorThreeDofNames.size())
+    {
+      throw std::invalid_argument("[WbcBase]: Number of contact sphere radii different than number of "
+        "3 DoF end effectors!");
+    }
+
+    for(const scalar_t radius: settings.contactSphereRadii)
+    {
+      if(!std::isfinite(radius) || radius < 0.0)
+      {
+        throw std::invalid_argument("[WbcBase]: Contact sphere radius not finite or smaller than 0!");
+      }
+    }
+
     loadData::loadPtreeValue(pt, settings.useDynamicsTask, fieldName + ".useDynamicsTask", verbose);
     loadData::loadPtreeValue(pt, settings.useEndEffectorsTrackingTask, fieldName + ".useEndEffectorsTrackingTask", verbose);
     loadData::loadPtreeValue(pt, settings.useContactForceTrackingTask, fieldName + ".useContactForceTrackingTask", verbose);
@@ -857,6 +955,23 @@ namespace legged_whole_body_control
     loadData::loadPtreeValue(pt, settings.useFrictionConeTask, fieldName + ".useFrictionConeTask", verbose);
     loadData::loadPtreeValue(pt, settings.useBaseTrackingTask, fieldName + ".useBaseTrackingTask", verbose);
     loadData::loadPtreeValue(pt, settings.useTorqueRegularizationTask, fieldName + ".useTorqueRegularizationTask", verbose);
+    loadData::loadPtreeValue(pt, settings.useTorqueRateLimitsTask, fieldName + ".useTorqueRateLimitsTask", verbose);
+
+    // Required when the task is used
+    if(settings.useTorqueRateLimitsTask)
+    {
+      const std::string rateName = fieldName + ".torqueRateLimitsSettings.maximumTorqueRate";
+      if(!pt.get_child_optional(rateName))
+      {
+        throw std::invalid_argument("[WbcBase]: torqueRateLimitsSettings.maximumTorqueRate must be set!");
+      }
+      loadData::loadPtreeValue(pt, settings.torqueRateLimitsSettings.maximumTorqueRate, rateName, verbose);
+      const scalar_t rate = settings.torqueRateLimitsSettings.maximumTorqueRate;
+      if(!std::isfinite(rate) || !(rate > 0.0))
+      {
+        throw std::invalid_argument("[WbcBase]: Maximum torque rate must be finite and positive!");
+      }
+    }
 
     if(settings.useBaseTrackingTask)
     {

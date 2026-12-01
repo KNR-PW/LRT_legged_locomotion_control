@@ -15,6 +15,12 @@ wbc_base_settings
     [1] LRF_link
   }
 
+  contactSphereRadii
+  {
+    [0] 0.01
+    [1] 0.02
+  }
+
   useDynamicsTask             true
   useBaseTrackingTask         true
   useEndEffectorsTrackingTask true   
@@ -23,6 +29,7 @@ wbc_base_settings
   useKinematicContactTask     false  
   useFrictionConeTask         true
   useTorqueRegularizationTask true
+  useTorqueRateLimitsTask     true
 
   baseSettings
   {
@@ -205,6 +212,11 @@ wbc_base_settings
         (2,0)  0.9
       }
     }
+  }
+
+  torqueRateLimitsSettings
+  {
+    maximumTorqueRate 1234.0
   }
 
   frictionConeSettings
