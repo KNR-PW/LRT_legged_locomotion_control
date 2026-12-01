@@ -38,7 +38,7 @@ legged_interface_settings
 {
   useTrajectoryTrackingCost               true
   useTerminalTrackingCost                 true
-  useJointTorqueCost                      false
+  useJointTorqueCost                      true
 
   useNormalVelocityConstraint             true
 
