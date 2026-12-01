@@ -16,6 +16,16 @@ wbc_base_settings
 
   }
 
+  ; Radii of spherical 3 DoF end effectors [m] in endEffectorThreeDofNames order (frames are in sphere centers,
+  ; meldog.urdf). Point touching the ground does not slip and contact force acts there. 0.0: point contact
+  contactSphereRadii
+  {
+    [0] 0.035
+    [1] 0.035
+    [2] 0.035
+    [3] 0.035
+  }
+
   ; Friction cone task also sets zero forces of end effectors that are not in contact,
   ; end effectors tracking task tracks swing trajectories of the MPC policy
   useDynamicsTask             true
@@ -23,9 +33,10 @@ wbc_base_settings
   useEndEffectorsTrackingTask true
   useContactForceTrackingTask true
   useTorqueLimitsTask         true
-  useKinematicContactTask     false
+  useKinematicContactTask     true
   useFrictionConeTask         true
   useTorqueRegularizationTask true
+  useTorqueRateLimitsTask     true
 
   ; Desired accelerations: ff * a_des + kp * position error + kd * velocity error
   ; (critically damped, kd = 2 * sqrt(kp))
@@ -175,6 +186,14 @@ wbc_base_settings
   frictionConeSettings
   {
     frictionCoefficient 0.5
+  }
+
+  ; Hard limit of joint torque changes between WBC solutions [Nm/s], 5000: 10 Nm per 2 ms (500 Hz).
+  ; Removes torque jumps at contact switches (up to 44 Nm per 2 ms in bag_171420, median 0.5),
+  ; contact forces are built up a few ms later
+  torqueRateLimitsSettings
+  {
+    maximumTorqueRate 1000.0
   }
 
   desiredFrequency 500.0

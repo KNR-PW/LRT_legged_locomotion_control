@@ -531,14 +531,15 @@ namespace legged_whole_body_control_ros2
         if(++consecutiveFailures_ >= maxConsecutiveFailures_)
         {
           RCLCPP_ERROR(this->get_logger(),
-            "WBC problem not solved %zu times in a row, WBC loop deactivation!",
-            consecutiveFailures_);
+            "WBC problem not solved %zu times in a row (%s), WBC loop deactivation!",
+            consecutiveFailures_, wbcPtr_->getFailureReason().c_str());
           this->deactivate();
           return;
         }
 
         RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
-          "WBC problem not solved, joint trajectory not sent!");
+          "WBC problem not solved (%zu in a row): %s, joint trajectory not sent!",
+          consecutiveFailures_, wbcPtr_->getFailureReason().c_str());
         return;
       }
 
