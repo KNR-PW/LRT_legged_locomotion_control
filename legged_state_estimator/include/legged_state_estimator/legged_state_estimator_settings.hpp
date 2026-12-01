@@ -55,13 +55,16 @@ namespace legged_state_estimator
       ///
       std::string world_frame;
 
-      /// 
-      /// @brief Name of the base frame specified in the URDF file.
+      ///
+      /// @brief Name of the base frame specified in the URDF file. Estimates are
+      /// given for this frame. It must be connected to the URDF root link only by
+      /// fixed joints. If empty, the URDF root link is used.
       ///
       std::string base_frame;
 
-      /// 
-      /// @brief Name of the IMU frame specified in the URDF file.
+      ///
+      /// @brief Name of the IMU frame specified in the URDF file. It must be
+      /// connected to the base frame only by fixed joints.
       ///
       std::string imu_frame;
 
@@ -71,9 +74,41 @@ namespace legged_state_estimator
       std::vector<std::string> contact_frames;
 
       ///
+      /// @brief Radii of spherical end effectors [m], in order of contact_frames. Contact frame has to be
+      /// in the center of the sphere. In contact the sphere rolls without slipping, so its center moves
+      /// (rotation x radius * ground normal), the estimator compensates it. 0.0: point or surface (6 DoF)
+      /// contact, the contact frame does not move in contact. One radius for each contact frame (required).
+      ///
+      std::vector<ocs2::scalar_t> contact_sphere_radii;
+
+      ///
+      /// @brief Liftoff anticipation: contact of an end effector ends when its velocity along the ground
+      /// normal in the world frame (from the estimated IMU velocity and the kinematics) is greater than
+      /// this threshold [m/s] for liftoff_samples corrections in a row, also when the contact state is still
+      /// set. Contact sensors and contact estimators detect liftoff late, the rising end effector would move
+      /// the base estimate down. Contact is given again after the contact state was reset. 0.0: disabled.
+      /// Required in settings file.
+      ///
+      ocs2::scalar_t liftoff_velocity_threshold = 0.0;
+
+      ///
+      /// @brief Number of corrections in a row with velocity above liftoff_velocity_threshold, at least 1.
+      /// Required in settings file.
+      ///
+      int liftoff_samples = 1;
+
+      ///
+      /// @brief Soft liftoff anticipation: position noise of the kinematics of an end effector in contact is
+      /// multiplied by 1 + (v / liftoff_noise_velocity)^2, v is its velocity away from the ground [m/s] (as for
+      /// liftoff_velocity_threshold, 0 when it moves towards the ground). Rising end effector moves the
+      /// base estimate less before its contact ends. 0.0: disabled. Required in settings file.
+      ///
+      ocs2::scalar_t liftoff_noise_velocity = 0.0;
+
+      ///
       /// @brief Flag if contact estimator is used, or contact flags are given by external system
       ///
-      bool use_contact_estimator;
+      bool use_contact_estimator = false;
 
       /// 
       /// @brief Contact estimator settings. 
@@ -85,59 +120,79 @@ namespace legged_state_estimator
       ///
       NoiseParams inekf_noise_params;
 
+      ///
+      /// @brief Initial uncertainty (standard deviation) of the gyroscope bias [rad/s],
+      /// see LeggedStateEstimator::init(). Must be positive. Should be as small as the
+      /// accuracy of the initial bias: big value lets wrong kinematics (e.g. rolling or
+      /// slipping feet) change the bias instead of the orientation, then yaw is wrong.
+      /// Optional in settings file, default is 1.0.
+      ///
+      ocs2::scalar_t initial_gyroscope_bias_noise = 1.0;
+
+      ///
+      /// @brief Initial uncertainty (standard deviation) of the accelerometer bias [m/s^2],
+      /// see LeggedStateEstimator::init(). Must be positive. Initial bias from calibration
+      /// contains also gravity times the error of initial roll and pitch.
+      /// Optional in settings file, default is 1.0.
+      ///
+      ocs2::scalar_t initial_accelerometer_bias_noise = 1.0;
+
       /// 
       /// @brief Use dynamics in contact estimation. If false, equilibrium is 
       /// used for contact estimation. Default is false.
       ///
       bool dynamic_contact_estimation = false;
 
-      /// 
-      /// @brief Noise (covariance) on contact position. (Possibly is not used in 
-      /// InEKF. Contact covariance in noise_params are more important).
       ///
-      ocs2::scalar_t contact_position_noise;
+      /// @brief Noise (standard deviation) on contact position measured by leg
+      /// kinematics. Its square is added to the contact force covariance from
+      /// the contact estimator.
+      ///
+      ocs2::scalar_t contact_position_noise = 0.0;
 
-      /// 
-      /// @brief Noise (covariance) on contact rotation. Only used with surface 
+      ///
+      /// @brief Noise (standard deviation) on contact rotation. Only used with surface
       /// contacts.
       ///
-      ocs2::scalar_t contact_rotation_noise;
+      ocs2::scalar_t contact_rotation_noise = 0.0;
 
-      /// 
-      /// @brief Time step of estimation. 
       ///
-      ocs2::scalar_t sampling_time;
-
-      /// 
-      /// @brief Cutoff frequency of LPF for gyro sensor. 
+      /// @brief Time step of estimation. Must be positive (zero default is
+      /// rejected by the estimator).
       ///
-      ocs2::scalar_t lpf_gyro_cutoff_frequency;
+      ocs2::scalar_t sampling_time = 0.0;
 
-      /// 
+
+      ///
       /// @brief Cutoff frequency of LPF for gyro acceleration that is computed by
-      /// finite difference approximation. 
+      /// finite difference approximation. Must be positive (zero default is
+      /// rejected by the filter).
       ///
-      ocs2::scalar_t lpf_gyro_accel_cutoff_frequency;
+      ocs2::scalar_t lpf_gyro_accel_cutoff_frequency = 0.0;
 
-      /// 
-      /// @brief Cutoff frequency of LPF for linear acceleration measurement from IMU. 
       ///
-      ocs2::scalar_t lpf_lin_accel_cutoff_frequency;
+      /// @brief Cutoff frequency of LPF for linear acceleration measurement from IMU.
+      /// Must be positive (zero default is rejected by the filter).
+      ///
+      ocs2::scalar_t lpf_lin_accel_cutoff_frequency = 0.0;
 
-      /// 
-      /// @brief Cutoff frequency of LPF for joint velocities. 
       ///
-      ocs2::scalar_t lpf_dqJ_cutoff_frequency;
+      /// @brief Cutoff frequency of LPF for joint velocities. Must be positive
+      /// (zero default is rejected by the filter).
+      ///
+      ocs2::scalar_t lpf_dqJ_cutoff_frequency = 0.0;
 
-      /// 
-      /// @brief Cutoff frequency of LPF for joint accelerations. 
       ///
-      ocs2::scalar_t lpf_ddqJ_cutoff_frequency;
+      /// @brief Cutoff frequency of LPF for joint accelerations. Must be positive
+      /// (zero default is rejected by the filter).
+      ///
+      ocs2::scalar_t lpf_ddqJ_cutoff_frequency = 0.0;
 
-      /// 
-      /// @brief Cutoff frequency of LPF for joint torques. 
       ///
-      ocs2::scalar_t lpf_tauJ_cutoff_frequency;
+      /// @brief Cutoff frequency of LPF for joint torques. Must be positive
+      /// (zero default is rejected by the filter).
+      ///
+      ocs2::scalar_t lpf_tauJ_cutoff_frequency = 0.0;
   };
 
   /**

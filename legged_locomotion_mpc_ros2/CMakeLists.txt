@@ -28,17 +28,27 @@ set(THIS_PACKAGE_DEPENDS
   sensor_msgs
   visualization_msgs
   geometry_msgs
+  nav_msgs
   trajectory_msgs
 
   legged_locomotion_mpc
   contact_msgs
   legged_locomotion_msgs
   ocs2_ros_interfaces
+  convex_plane_decomposition_msgs
 )
 
 foreach(Dependency IN ITEMS ${THIS_PACKAGE_DEPENDS})
   find_package(${Dependency} REQUIRED)
 endforeach()
+
+# Same flags as locomotion_mpc and floating_base_model are compiled with
+set(FLAGS
+  -Wno-ignored-attributes
+  -Wno-invalid-partial-specialization   # to silence warning with unsupported Eigen Tensor
+  -DPINOCCHIO_URDFDOM_TYPEDEF_SHARED_PTR
+  -DPINOCCHIO_URDFDOM_USE_STD_SHARED_PTR
+)
 
 add_library(${PROJECT_NAME}
   src/visualization/LeggedVisualizer.cpp
@@ -56,6 +66,7 @@ target_compile_options(${PROJECT_NAME} PUBLIC ${FLAGS})
 # Legged MPC controller
 add_executable(legged_locomotion_mpc_controller_node
   src/controller/LeggedLocomotionMpcControllerNode.cpp
+  src/controller/MpcPolicyConversions.cpp
   src/controller/main.cpp
 )
 target_link_libraries(legged_locomotion_mpc_controller_node ${PROJECT_NAME})
@@ -90,7 +101,7 @@ if(cmake_clang_tools_FOUND)
     message(STATUS "Run clang tooling for target " ${PROJECT_NAME})
     add_clang_tooling(
             TARGETS ${PROJECT_NAME}
-            SOURCE_DIRS src include test
+            SOURCE_DIRS src include
             CT_HEADER_DIRS include
             CF_WERROR
     )
@@ -124,6 +135,12 @@ install(TARGETS
 install(
   DIRECTORY include/
   DESTINATION include/${PROJECT_NAME}
+)
+
+# Launch files, ocs2 configs and ROS parameters
+install(
+  DIRECTORY config launch
+  DESTINATION share/${PROJECT_NAME}
 )
 
 ament_export_dependencies(${THIS_PACKAGE_DEPENDS})

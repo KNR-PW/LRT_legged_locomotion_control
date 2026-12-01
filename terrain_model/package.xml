@@ -8,6 +8,7 @@
   <license>GPL-3.0-only</license>
 
   <depend>convex_plane_decomposition_ros</depend>
+  <depend>convex_plane_decomposition_msgs</depend>
   <depend>grid_map_sdf</depend>
   <depend>ocs2_core</depend>
   <depend>ocs2_robotic_tools</depend>
@@ -15,6 +16,7 @@
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
+  <test_depend>ament_cmake_gtest</test_depend>
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>
   

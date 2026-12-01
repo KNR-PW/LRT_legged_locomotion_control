@@ -20,6 +20,10 @@
 #ifndef __LEGGED_MPC_CONTROLLER_LEGGED_LOCOMOTION_MPC_ROS2__
 #define __LEGGED_MPC_CONTROLLER_LEGGED_LOCOMOTION_MPC_ROS2__
 
+#include <atomic>
+#include <mutex>
+#include <thread>
+
 #include <ocs2_core/Types.h>
 #include <ocs2_core/reference/ModeSchedule.h>
 #include <ocs2_core/reference/TargetTrajectories.h>
@@ -32,8 +36,8 @@
 #include <terrain_model/core/TerrainModel.hpp>
 
 #include <pinocchio/fwd.hpp>
-#include <convex_plane_decomposition/PlaneDecompositionPipeline.h>
 
+#include <legged_locomotion_mpc/common/MpcSolutionMonitor.hpp>
 #include <legged_locomotion_mpc/robot_interface/LeggedLoopshapingInterface.hpp>
 
 #include <rclcpp/rclcpp.hpp>
@@ -43,7 +47,8 @@
 
 #include <sensor_msgs/msg/joint_state.hpp>
 
-#include <geometry_msgs/msg/transform_stamped.hpp>
+#include <nav_msgs/msg/odometry.hpp>
+
 #include <geometry_msgs/msg/twist_stamped.hpp>
 #include <geometry_msgs/msg/wrench_stamped.hpp>
 
@@ -53,8 +58,9 @@
 
 #include <legged_locomotion_msgs/msg/gait_parameters.hpp>
 #include <legged_locomotion_msgs/msg/swing_parameters.hpp>
+#include <legged_locomotion_msgs/msg/mpc_policy.hpp>
 
-#include <grid_map_ros/GridMapRosConverter.hpp>
+#include <convex_plane_decomposition_msgs/msg/planar_terrain.hpp>
 
 namespace legged_locomotion_mpc_ros2
 {
@@ -66,6 +72,8 @@ namespace legged_locomotion_mpc_ros2
 
       LeggedLocomotionMpcControllerNode();
 
+      ~LeggedLocomotionMpcControllerNode() override;
+
       rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn
         on_configure(const rclcpp_lifecycle::State& state) override;
 
@@ -74,6 +82,12 @@ namespace legged_locomotion_mpc_ros2
 
       rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn
         on_deactivate(const rclcpp_lifecycle::State& state) override;
+
+      rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn
+        on_shutdown(const rclcpp_lifecycle::State& state) override;
+
+      rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn
+        on_error(const rclcpp_lifecycle::State& state) override;
 
     private:
 
@@ -89,62 +103,112 @@ namespace legged_locomotion_mpc_ros2
       void updateExternalWrench(
         const geometry_msgs::msg::WrenchStamped::ConstSharedPtr externalWrench);
 
+      // Planar terrain from the plane decomposition node (convex_plane_decomposition_ros)
       void updateSegmentedTerrain(
-        grid_map_msgs::msg::GridMap::UniquePtr gridMap);
+        convex_plane_decomposition_msgs::msg::PlanarTerrain::UniquePtr planarTerrain);
 
+      // MRT timer callback (MRT control), evaluates policy and sends joint trajectory
       void sendJointTrajectory();
+
+      // Observation timer callback (policy mode), only feeds MPC with robot state
+      void updateObservationLoop();
+
+      // Feeds MPC with robot state, checks timeouts. False if controller was deactivated
+      bool updateMpcObservation();
+
+      // Sends new policy (if there is one) to whole body controller, called by MPC thread
+      void publishPolicy();
+
+      void setTrajectoryPoint(size_t pointIndex, const ocs2::vector_t& state,
+        const ocs2::vector_t& input);
+
+      bool waitForInitialState();
 
       void setupMpc();
 
       void runMpc();
+
+      // Checks the newest MPC solution, resets solver if it diverged. False if solution diverged.
+      // Has to be called once after every solution, by MPC thread (and activation before it starts)
+      bool checkMpcSolution();
       
+      void stopMpcThread();
+
       void updateCurrentObservation();
+
+      void updateOdometry();
+
+      void updateJointStates();
+
+      void updateContacts();
+
+      bool isStateFresh(const rclcpp::Time& currentTime) const;
+
+      bool isOdometryFresh(const rclcpp::Time& currentTime) const;
+
+      bool isJointStateFresh(const rclcpp::Time& currentTime) const;
 
       // Helper data
       ModelSettings modelSettings_;
       floating_base_model::FloatingBaseModelInfo modelInfo_;
+      ocs2::scalar_t minimumSteppingFrequency_ = 0.0;
 
-      size_t endEffectorNum_;
+      size_t endEffectorNum_ = 0;
       std::vector<std::string> jointNames_;
       std::unordered_map<std::string, size_t> jointNameIndexMap_;
       std::unordered_map<std::string, size_t> contactFrameNameIndexMap_;
       
       // Data from observation
-      vector6_t baseTransformEstimation_;
-      vector6_t baseTwistEstimation_;
-      ocs2::vector_t jointPositionEstimation_;
-      ocs2::vector_t jointVelocityEstimation_;
       contact_flags_t contactFlags_;
+      bool newContactFlags_ = false;
+
+      // Terrain for next MPC setup, guarded by terrainMutex_
       std::unique_ptr<terrain_model::TerrainModel> terrainModelPtr_;
       
       // Interface and other helper objects
       std::unique_ptr<LeggedInterface> leggedInterfacePtr_;
-      LeggedReferenceManager* referenceManagerPtr_;
+      LeggedReferenceManager* referenceManagerPtr_ = nullptr;
       
       // MPC and MRT
       std::unique_ptr<ocs2::MPC_BASE> mpcPtr_;
       std::unique_ptr<ocs2::MPC_MRT_Interface> mpcMrtPtr_;
 
-      // Rollout for getting future optimal trajectory
-      std::unique_ptr<ocs2::RolloutBase> rolloutPtr_;
-
       // MPC thread
       std::thread mpcThread_;
-      std::atomic_bool controllerRunning_;
+      std::atomic_bool controllerRunning_{false};
+
+      // Used only by MPC thread (and activation before it starts)
+      MpcSolutionMonitor solutionMonitor_;
+
+      // Set by MPC thread on error, deactivation is done by MRT timer
+      std::atomic_bool mpcFailed_{false};
 
       // MPC loop duration (1 / mpcFreuency)
       rclcpp::Duration mpcDuration_ = rclcpp::Duration(0, 0);
 
-      // Timer for MRT
-      ocs2::scalar_t mrtDurationSeconds_;
+      // Read once in on_configure. True: MRT sends joint trajectory to robot,
+      // false: policy is sent to whole body controller
+      bool useMrtControl_ = false;
+
+      // Timer for MRT (MRT control only)
+      ocs2::scalar_t mrtDurationSeconds_ = 0.0;
       rclcpp::TimerBase::SharedPtr jointTrajectoryTimer_;
+
+      // Timer for robot state observation (policy mode only)
+      rclcpp::TimerBase::SharedPtr observationTimer_;
+
+      // Start time of the last sent policy (MPC time), set by MPC thread (policy mode only)
+      std::atomic<ocs2::scalar_t> lastPolicyTime_{0.0};
+
+      // Terrain model creation (distance field) is slow, separate group so it does not block MRT timer
+      rclcpp::CallbackGroup::SharedPtr terrainCallbackGroup_;
+      std::mutex terrainMutex_;
 
       // Observation subscribers
       rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr jointStateSubscriber_;
-      rclcpp::Subscription<geometry_msgs::msg::TransformStamped>::SharedPtr baseTransformSubscriber_;
-      rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr baseTwistSubscriber_;
+      rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odometrySubscriber_;
       rclcpp::Subscription<contact_msgs::msg::Contacts>::SharedPtr contactsSubscriber_;
-      rclcpp::Subscription<grid_map_msgs::msg::GridMap>::SharedPtr terrainSubscriber_;
+      rclcpp::Subscription<convex_plane_decomposition_msgs::msg::PlanarTerrain>::SharedPtr terrainSubscriber_;
       
       // Command subscribers
       rclcpp::Subscription<geometry_msgs::msg::TwistStamped>::SharedPtr commandTwistSubscriber_;
@@ -152,27 +216,62 @@ namespace legged_locomotion_mpc_ros2
       rclcpp::Subscription<legged_locomotion_msgs::msg::SwingParameters>::SharedPtr swingParametersSubscriber_;
       rclcpp::Subscription<geometry_msgs::msg::WrenchStamped>::SharedPtr baseWrenchSubscriber_;
       
-      // Joint trajectory publisher from MRT
+      // Joint trajectory publisher from MRT (MRT control only)
       std::shared_ptr<rclcpp_lifecycle::LifecyclePublisher<
         trajectory_msgs::msg::JointTrajectory>> jointTrajectoryPublisher_;
 
-      // Last time robot state messages was recived
+      // Preallocated in on_configure, only point values change in MRT loop
+      trajectory_msgs::msg::JointTrajectory jointTrajectory_;
+
+      // Policy publisher for whole body controller (policy mode only)
+      std::shared_ptr<rclcpp_lifecycle::LifecyclePublisher<
+        legged_locomotion_msgs::msg::MpcPolicy>> policyPublisher_;
+
+      // Used only by MPC thread (and activation before it starts), vectors are reused
+      legged_locomotion_msgs::msg::MpcPolicy policyMessage_;
+
+      // Stamps of last robot state messages
       rclcpp::Time lastJointStateTime_;
-      rclcpp::Time lastBaseTransformTime_;
-      rclcpp::Time lastBaseTwistTime_;
-      rclcpp::Time lastContactFlagsTime_;
+      rclcpp::Time lastOdometryTime_;
+
+      // Robot state messages received since activation started
+      bool jointStateReceived_ = false;
+      bool odometryReceived_ = false;
+
+      // Reused by every MRT tick, take() overwrites them without new allocations
+      sensor_msgs::msg::JointState jointStateMessage_;
+      nav_msgs::msg::Odometry odometryMessage_;
+      contact_msgs::msg::Contacts contactsMessage_;
+      ocs2::vector_t jointPositionsBuffer_;
+      std::vector<bool> jointUpdatedBuffer_;
+      std::vector<bool> contactUpdatedBuffer_;
 
       ocs2::SystemObservation currentObservation_;
-      
-      // Maximum duration between robot state messages
-      rclcpp::Duration maxDurationBetweenMessages_ = rclcpp::Duration(1, 0);
-      
-      // Timers
-      ocs2::benchmark::RepeatedTimer mpcTimer_;
-      ocs2::benchmark::RepeatedTimer mrtTimer_;
 
-      // Decomposition pipeline for segmented terrain model
-      std::unique_ptr<convex_plane_decomposition::PlaneDecompositionPipeline> decompositionPipelinePtr_;
+      // MPC time is relative to this ROS time, absolute ROS time in double is too coarse
+      rclcpp::Time mpcStartTime_;
+
+      // Maximum age of odometry and joint states messages
+      rclcpp::Duration odometryTimeout_ = rclcpp::Duration(0, 0);
+      rclcpp::Duration jointStateTimeout_ = rclcpp::Duration(0, 0);
+
+      // Maximum age of MPC policy used by MRT [s]
+      ocs2::scalar_t policyTimeout_ = 0.0;
+
+      // Maximum duration between base velocity commands
+      rclcpp::Duration velocityTimeout_ = rclcpp::Duration(0, 0);
+      rclcpp::Time lastCommandTime_;
+      bool commandActive_ = false;
+
+      // Maximum duration between external wrench messages
+      rclcpp::Duration wrenchTimeout_ = rclcpp::Duration(0, 0);
+      rclcpp::Time lastWrenchTime_;
+      bool wrenchActive_ = false;
+      
+      // Benchmark timers
+      ocs2::benchmark::RepeatedTimer mpcBenchmarkTimer_;
+      ocs2::benchmark::RepeatedTimer mrtBenchmarkTimer_;
+      ocs2::benchmark::RepeatedTimer policyBenchmarkTimer_;
   };  
 } // namespace legged_locomotion_mpc_ros2
 

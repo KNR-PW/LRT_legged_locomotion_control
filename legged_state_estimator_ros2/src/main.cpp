@@ -11,7 +11,9 @@ int main(int argc, char** argv)
 
   auto leggedStateEstimatorNode = std::make_shared<LeggedStateEstimatorNode>();
 
-  rclcpp::executors::MultiThreadedExecutor executor;
+  // Sensor callbacks, timer and lifecycle transitions are in the default mutually exclusive
+  // callback group (one at a time), planar terrain is processed in parallel in its own group
+  rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(), 2);
 
   executor.add_node(leggedStateEstimatorNode->get_node_base_interface());
   executor.spin();

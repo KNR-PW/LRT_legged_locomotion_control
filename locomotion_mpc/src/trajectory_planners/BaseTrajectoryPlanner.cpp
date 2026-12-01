@@ -2,6 +2,7 @@
 #include <legged_locomotion_mpc/trajectory_planners/BaseTrajectoryPlanner.hpp>
 
 #include <algorithm>
+#include <cmath>
 
 #include <boost/property_tree/info_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
@@ -27,28 +28,18 @@ namespace legged_locomotion_mpc
     void unwrapYawAngle(TargetTrajectories& targetTrajectory, 
       const FloatingBaseModelInfo& modelInfo)
     {
+      // First yaw comes from observation (unwrapped, any number of turns), next ones from rotation
+      // matrices (in [-pi, pi]). Each yaw is moved by whole turns to the closest value to previous one
       for(size_t i = 1; i < targetTrajectory.stateTrajectory.size(); ++i)
       {
-        const auto& previousState = targetTrajectory.stateTrajectory[i - 1];
-        const auto previousEulerAngles = access_helper_functions::getBaseOrientationZyx(
-          previousState, modelInfo);
+        const scalar_t previousYaw = access_helper_functions::getBaseOrientationZyx(
+          targetTrajectory.stateTrajectory[i - 1], modelInfo).x();
 
-        auto& newState = targetTrajectory.stateTrajectory[i];
         auto newEulerAngles = access_helper_functions::getBaseOrientationZyx(
-          newState, modelInfo);
+          targetTrajectory.stateTrajectory[i], modelInfo);
 
-        const scalar_t yawDifference = newEulerAngles.x() - previousEulerAngles.x();
-
-        static const scalar_t EulerYawJump = 2.0 * M_PI;
-
-        if(yawDifference > M_PI)
-        {
-          newEulerAngles.x() -= EulerYawJump;
-        }
-        else if(yawDifference < -M_PI)
-        {
-          newEulerAngles.x() += EulerYawJump;
-        }
+        newEulerAngles.x() = previousYaw + std::remainder(newEulerAngles.x() - previousYaw,
+          2.0 * M_PI);
       }
     }
 
@@ -102,7 +93,9 @@ namespace legged_locomotion_mpc
           "Update the terrain before planning base trajectory");
       }
 
-      const size_t referenceSize = (finalTime - initTime) / settings_.deltaTime + 1;
+      // At least start and end point, also when horizon is shorter than delta time
+      const size_t referenceSize = std::max<size_t>(2,
+        (finalTime - initTime) / settings_.deltaTime + 1);
 
       targetTrajectories.timeTrajectory.reserve(referenceSize);
 
@@ -162,15 +155,27 @@ namespace legged_locomotion_mpc
 
         currentBaseHeight_ = (currentBasePosition - currentPlane.getPosition()).dot(
           currentPlane.getSurfaceNormalInWorld());
-        currentBaseHeight_ = std::clamp(currentBaseHeight_, settings_.minimumBaseHeight, 
+        currentBaseHeight_ = std::clamp(currentBaseHeight_, settings_.minimumBaseHeight,
+          settings_.maximumBaseHeight);
+      }
+      else
+      {
+        // Move base height to initTime with vertical velocity used since last update
+        currentBaseHeight_ = std::clamp(currentBaseHeight_ + currentBaseVerticalVelocity_
+          * (initTime - currentBaseHeightTime_), settings_.minimumBaseHeight,
           settings_.maximumBaseHeight);
       }
 
-      for (size_t i = 1; i < referenceSize; ++i) 
+      currentBaseHeightTime_ = initTime;
+      currentBaseVerticalVelocity_ = clampedCommand.baseVerticalVelocity;
+
+      scalar_t newBaseHeight = currentBaseHeight_;
+
+      for (size_t i = 1; i < referenceSize; ++i)
       {
-        // New base height normal to plane 
-        currentBaseHeight_ = std::clamp(currentBaseHeight_ + 
-          clampedCommand.baseVerticalVelocity * settings_.deltaTime, settings_.minimumBaseHeight, 
+        // New base height normal to plane
+        newBaseHeight = std::clamp(newBaseHeight +
+          clampedCommand.baseVerticalVelocity * settings_.deltaTime, settings_.minimumBaseHeight,
           settings_.maximumBaseHeight);
         
         // Get new position and orientation with current body velocities
@@ -192,7 +197,7 @@ namespace legged_locomotion_mpc
         newBasePosition = newBaseTerrain.getPosition();
 
         // Add new height to position, taking into accoount fact that base is on terrain plane
-        newBasePosition.z() += currentBaseHeight_ / 
+        newBasePosition.z() += newBaseHeight /
           newBaseTerrain.getSurfaceNormalInWorld().z();
       
         newBaseOrientationZyx = getEulerAnglesFromRotationMatrix(
@@ -266,10 +271,10 @@ namespace legged_locomotion_mpc
       rhOffsetGlobal += baseXYPositionInWorld;
 
       // Get position with smoothed terrain height
-      const vector3_t lfVerticalProjection = terrainModel_->getSmoothedPositon(lfOffsetGlobal);
-      const vector3_t rfVerticalProjection = terrainModel_->getSmoothedPositon(rfOffsetGlobal);
-      const vector3_t lhVerticalProjection = terrainModel_->getSmoothedPositon(lhOffsetGlobal);
-      const vector3_t rhVerticalProjection = terrainModel_->getSmoothedPositon(rhOffsetGlobal);
+      const vector3_t lfVerticalProjection = terrainModel_->getSmoothedPosition(lfOffsetGlobal);
+      const vector3_t rfVerticalProjection = terrainModel_->getSmoothedPosition(rfOffsetGlobal);
+      const vector3_t lhVerticalProjection = terrainModel_->getSmoothedPosition(lhOffsetGlobal);
+      const vector3_t rhVerticalProjection = terrainModel_->getSmoothedPosition(rhOffsetGlobal);
 
       const TerrainPlane basePlane = computeTerrainPlane({lfVerticalProjection, 
         rfVerticalProjection, lhVerticalProjection, rhVerticalProjection});

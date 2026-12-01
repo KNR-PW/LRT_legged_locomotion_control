@@ -1,0 +1,230 @@
+#include <pinocchio/fwd.hpp>  // forward declarations must be included first.
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <limits>
+#include <string>
+
+#include <legged_whole_body_control/WbcBase.hpp>
+#include <legged_whole_body_control/WeightedWbc.hpp>
+
+#include <floating_base_model/AccessHelperFunctions.hpp>
+
+#include "LegTestModel.hpp"
+
+using namespace ocs2;
+using namespace legged_whole_body_control;
+using namespace floating_base_model;
+using namespace legged_whole_body_control::test;
+
+namespace
+{
+  WbcBase::Settings createSettings(bool useTorqueRateLimits, scalar_t maximumTorqueRate)
+  {
+    WbcBase::Settings settings;
+    settings.worldLinkName = "world";
+    settings.baseLinkName = "trunk_link";
+    settings.endEffectorThreeDofNames = {footName};
+    settings.contactSphereRadii = {0.0};
+    settings.desiredFrequency = 500.0;
+
+    // Foot in contact, base and contact forces are tracked, joint accelerations come from the contact
+    settings.useDynamicsTask = true;
+    settings.useBaseTrackingTask = true;
+    settings.useEndEffectorsTrackingTask = false;
+    settings.useContactForceTrackingTask = true;
+    settings.useTorqueLimitsTask = false;
+    settings.useKinematicContactTask = true;
+    settings.useFrictionConeTask = false;
+    settings.useTorqueRegularizationTask = true;
+    settings.useTorqueRateLimitsTask = useTorqueRateLimits;
+    settings.torqueRateLimitsSettings.maximumTorqueRate = maximumTorqueRate;
+
+    auto& base = settings.baseSettings;
+    base.linearFeedForwardGain = base.angularFeedForwardGain = vector3_t::Ones();
+    base.linearProportionalGain = base.angularProportionalGain = vector3_t::Constant(100.0);
+    base.linearDerivativeGain = base.angularDerivativeGain = vector3_t::Constant(20.0);
+    return settings;
+  }
+
+  class WbcBaseAccess: public WbcBase
+  {
+    public:
+      using WbcBase::WbcBase;
+      using WbcBase::formulateTorqueRateLimitsTask;
+
+      void setSolution(scalar_t time, const vector_t& jointTorques)
+      {
+        currentResult_.tail(info_.actuatedDofNum) = jointTorques;
+        solutionTime_ = time;
+        solutionAvailable_ = true;
+      }
+  };
+
+  class TorqueRateLimitsTest: public ::testing::Test
+  {
+    protected:
+      TorqueRateLimitsTest(): model_(createLegModel()), interface_(model_), info_(createModelInfo(model_))
+      {
+        // Standing leg (foot below the base), base at rest
+        state_ = vector_t::Zero(info_.stateDim);
+        access_helper_functions::getBasePosition(state_, info_) = vector3_t(0.0, 0.0, 0.4);
+        access_helper_functions::getJointPositions(state_, info_) = vector3_t(0.0, -0.6, 1.2);
+      }
+
+      /** Runs WBC for the force sequence (one solution per 2 ms), returns joint torques of every solution */
+      std::vector<vector_t> run(WbcBase& wbc, const std::vector<scalar_t>& normalForces) const
+      {
+        std::vector<vector_t> torques;
+        contact_flags_t contactFlags;
+        contactFlags[0] = true;
+        for(size_t k = 0; k < normalForces.size(); ++k)
+        {
+          const scalar_t time = 0.002 * k;
+          vector_t input = vector_t::Zero(info_.inputDim);
+          access_helper_functions::getContactForces(input, 0, info_) = vector3_t(0.0, 0.0, normalForces[k]);
+          wbc.updateMeasured(time, state_, input);
+          wbc.updateDesired(time, state_, input);
+          wbc.updateContactFlags(time, contactFlags);
+          wbc.updateTerrainNormals(time, {vector3_t::UnitZ()});
+          EXPECT_TRUE(wbc.calculate(time)) << "time " << time;
+          torques.push_back(wbc.getJointTorque());
+        }
+        return torques;
+      }
+
+      pinocchio::Model model_;
+      PinocchioInterface interface_;
+      FloatingBaseModelInfo info_;
+      vector_t state_;
+  };
+} // namespace
+
+TEST_F(TorqueRateLimitsTest, formulation)
+{
+  // 5000 Nm/s at 500 Hz: 10 Nm per solution
+  WbcBaseAccess wbc(interface_, info_, createSettings(true, 5000.0));
+
+  // No limits before the first solution
+  EXPECT_EQ(wbc.formulateTorqueRateLimitsTask(0.0).d_.rows(), 0);
+
+  const vector3_t previousTorques(1.0, -2.0, 3.0);
+  wbc.setSolution(1.0, previousTorques);
+
+  const auto satisfied = [&](const Task& task, const vector3_t& torques)
+  {
+    vector_t x = vector_t::Zero(task.d_.cols());
+    x.tail(3) = torques;
+    return ((task.d_ * x - task.f_).array() <= 1e-9).all();
+  };
+
+  // One WBC period later, with the same observation time (no new measurements) and after unsolved
+  // problems (previous command kept): the same change per solution
+  for(const scalar_t time: {1.002, 1.0, 1.006})
+  {
+    const Task task = wbc.formulateTorqueRateLimitsTask(time);
+    ASSERT_EQ(task.d_.rows(), 6) << "time " << time;
+    ASSERT_EQ(task.d_.cols(), static_cast<Eigen::Index>(info_.generalizedCoordinatesNum + 3 + info_.actuatedDofNum));
+    EXPECT_EQ(task.a_.rows(), 0);
+    EXPECT_TRUE(satisfied(task, previousTorques));
+    EXPECT_TRUE(satisfied(task, previousTorques + vector3_t(9.9, -9.9, 9.9))) << "time " << time;
+    EXPECT_FALSE(satisfied(task, previousTorques + vector3_t(10.1, 0.0, 0.0))) << "time " << time;
+    EXPECT_FALSE(satisfied(task, previousTorques - vector3_t(0.0, 0.0, 10.1))) << "time " << time;
+  }
+
+  // Outdated solution (more than 10 periods, e.g. after reactivation) or time going back: no limits
+  EXPECT_EQ(wbc.formulateTorqueRateLimitsTask(1.03).d_.rows(), 0);
+  EXPECT_EQ(wbc.formulateTorqueRateLimitsTask(0.99).d_.rows(), 0);
+}
+
+TEST_F(TorqueRateLimitsTest, torqueStepIsLimited)
+{
+  // Desired contact force steps from 40 N to 120 N
+  std::vector<scalar_t> forces(5, 40.0);
+  forces.resize(55, 120.0);
+
+  const scalar_t rate = 2500.0;  // 5 Nm per 2 ms
+  WeightedWbc::Weights weights;
+  WeightedWbc unlimited(interface_, info_, createSettings(false, 0.0), weights);
+  WeightedWbc limited(interface_, info_, createSettings(true, rate), weights);
+  const auto unlimitedTorques = run(unlimited, forces);
+  const auto limitedTorques = run(limited, forces);
+
+  // Step without the limit is larger than the limit
+  const scalar_t unlimitedStep = (unlimitedTorques[5] - unlimitedTorques[4]).cwiseAbs().maxCoeff();
+  EXPECT_GT(unlimitedStep, 2.0 * rate * 0.002);
+
+  // Constraints are satisfied up to the feasibility tolerance of the QP solver
+  const scalar_t solverTolerance = 1e-4;
+  for(size_t k = 1; k < limitedTorques.size(); ++k)
+  {
+    const scalar_t step = (limitedTorques[k] - limitedTorques[k - 1]).cwiseAbs().maxCoeff();
+    EXPECT_LE(step, rate * 0.002 + solverTolerance) << "solution " << k << ": step " << step;
+  }
+
+  // Same torques before the step and after the transition
+  EXPECT_LT((limitedTorques[4] - unlimitedTorques[4]).norm(), 1e-6);
+  EXPECT_LT((limitedTorques.back() - unlimitedTorques.back()).norm(), 1e-6);
+}
+
+TEST_F(TorqueRateLimitsTest, failureReason)
+{
+  WeightedWbc wbc(interface_, info_, createSettings(true, 5000.0), WeightedWbc::Weights());
+  contact_flags_t contactFlags;
+  contactFlags[0] = true;
+  vector_t input = vector_t::Zero(info_.inputDim);
+
+  // Not finite measured state: problem is not solved and the reason is given
+  vector_t state = state_;
+  state(0) = std::numeric_limits<scalar_t>::quiet_NaN();
+  wbc.updateMeasured(0.0, state, input);
+  wbc.updateDesired(0.0, state_, input);
+  wbc.updateContactFlags(0.0, contactFlags);
+  wbc.updateTerrainNormals(0.0, {vector3_t::UnitZ()});
+  EXPECT_FALSE(wbc.calculate(0.0));
+  EXPECT_EQ(wbc.getFailureReason(), "QP data is not finite");
+
+  // Reason is cleared after a solved problem
+  wbc.updateMeasured(0.002, state_, input);
+  EXPECT_TRUE(wbc.calculate(0.002));
+  EXPECT_TRUE(wbc.getFailureReason().empty());
+}
+
+TEST_F(TorqueRateLimitsTest, wrongSettings)
+{
+  EXPECT_THROW(WbcBaseAccess(interface_, info_, createSettings(true, 0.0)), std::invalid_argument);
+  EXPECT_THROW(WbcBaseAccess(interface_, info_, createSettings(true, -1.0)), std::invalid_argument);
+  EXPECT_THROW(WbcBaseAccess(interface_, info_, createSettings(true, std::numeric_limits<scalar_t>::quiet_NaN())),
+    std::invalid_argument);
+  EXPECT_NO_THROW(WbcBaseAccess(interface_, info_, createSettings(false, 0.0)));
+}
+
+TEST(TorqueRateLimitsSettingsTest, loader)
+{
+  const auto load = [](const std::string& rateLimits)
+  {
+    const std::string path = (std::filesystem::temp_directory_path() / "wbc_torque_rate_limits_test.info").string();
+    std::ofstream file(path);
+    file << "wbc_base_settings\n{\n  worldLinkName world\n  baseLinkName trunk_link\n"
+         << "  endEffectorThreeDofNames\n  {\n    [0] foot_link\n  }\n  endEffectorSixDofNames\n  {\n  }\n"
+         << "  contactSphereRadii\n  {\n    [0] 0.0\n  }\n"
+         << "  useBaseTrackingTask false\n  useEndEffectorsTrackingTask false\n  useFrictionConeTask false\n"
+         << "  desiredFrequency 500.0\n" << rateLimits << "}\n";
+    file.close();
+    return loadWbcBaseSettings(path, "wbc_base_settings", false);
+  };
+
+  const auto loaded = load("  useTorqueRateLimitsTask true\n  torqueRateLimitsSettings\n  {\n    maximumTorqueRate 5000.0\n  }\n");
+  EXPECT_TRUE(loaded.useTorqueRateLimitsTask);
+  EXPECT_DOUBLE_EQ(loaded.torqueRateLimitsSettings.maximumTorqueRate, 5000.0);
+
+  // Disabled by default, rate is required only when the task is used
+  EXPECT_FALSE(load("").useTorqueRateLimitsTask);
+  EXPECT_THROW(load("  useTorqueRateLimitsTask true\n"), std::invalid_argument);
+  EXPECT_THROW(load("  useTorqueRateLimitsTask true\n  torqueRateLimitsSettings\n  {\n    maximumTorqueRate -1.0\n  }\n"),
+    std::invalid_argument);
+}

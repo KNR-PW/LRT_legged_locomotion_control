@@ -75,6 +75,13 @@ namespace legged_locomotion_mpc
 
           /** Limits the amount of additional swing height from terrain adaptation. */
           ocs2::scalar_t maxSwingHeightAdaptation = 0.4;
+
+          /**
+           * Height of every end effector frame above the terrain when it is in contact [m],
+           * e.g. radius of a spherical foot with its frame in the center. Planned footholds are
+           * moved by it along the terrain normal. Empty: 0.0 for every end effector.
+           */
+          std::vector<ocs2::scalar_t> endEffectorHeightsAboveTerrain;
         };
 
         struct DynamicSettings
@@ -143,7 +150,7 @@ namespace legged_locomotion_mpc
          */
         using position_trajectories = std::vector<std::vector<vector3_t>>;
         position_trajectories getEndEffectorPositionTrajectories(
-          std::vector<ocs2::scalar_t> times) const;
+          const std::vector<ocs2::scalar_t>& times) const;
 
         /** 
          * Main access method for generated cartesian reference velocity trajectories 
@@ -151,7 +158,7 @@ namespace legged_locomotion_mpc
          */
         using velocity_trajectories = std::vector<std::vector<vector3_t>>;
         velocity_trajectories getEndEffectorVelocityTrajectories(
-          std::vector<ocs2::scalar_t> times) const;
+          const std::vector<ocs2::scalar_t>& times) const;
         
         /** 
          * Main access method for generated cartesian reference terrain clearance 
@@ -159,7 +166,7 @@ namespace legged_locomotion_mpc
          */
         using foot_clearance_trajectory = std::vector<std::vector<ocs2::scalar_t>>;
         foot_clearance_trajectory getEndEffectorClearanceTrajectories(
-          std::vector<ocs2::scalar_t> times) const;
+          const std::vector<ocs2::scalar_t>& times) const;
 
         /** 
          * Main access method for generated cartesian reference surface normals 
@@ -167,7 +174,7 @@ namespace legged_locomotion_mpc
          */
         using normal_trajectories = std::vector<std::vector<vector3_t>>;
         normal_trajectories getEndEffectorNormalTrajectories(
-          std::vector<ocs2::scalar_t> times) const;
+          const std::vector<ocs2::scalar_t>& times) const;
         
         /**
          * Complete foot trajectories for single timestamp
@@ -200,7 +207,7 @@ namespace legged_locomotion_mpc
          * trajectories. Access of end effector i in time (index) t: points[t] -> pos[i], vel[i], cl[i]
          */
         EndEffectorTrajectories getEndEffectorTrajectories(
-          std::vector<ocs2::scalar_t> times) const;
+          const std::vector<ocs2::scalar_t>& times) const;
 
         struct FootTangentialConstraintTrajectories
         {
@@ -281,7 +288,7 @@ namespace legged_locomotion_mpc
         std::vector<std::vector<terrain_model::ConvexTerrain>> nominalFootholdsPerLeg_;
         std::vector<std::vector<vector3_t>> heuristicFootholdsPerLeg_;
 
-        const terrain_model::TerrainModel* terrainModel_;
+        const terrain_model::TerrainModel* terrainModel_ = nullptr;
 
         const OverExtensionPenalty overExtensionPenalty_;
     };

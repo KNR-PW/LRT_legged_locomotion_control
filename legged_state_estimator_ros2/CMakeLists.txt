@@ -29,8 +29,11 @@ set(THIS_PACKAGE_DEPENDS
 
   sensor_msgs
   geometry_msgs
+  nav_msgs
   contact_msgs
   legged_locomotion_msgs
+  terrain_model
+  convex_plane_decomposition_msgs
 )
 
 foreach(Dependency IN ITEMS ${THIS_PACKAGE_DEPENDS})
@@ -70,5 +73,11 @@ endif (cmake_clang_tools_FOUND)
 
 install(TARGETS legged_state_estimator_node
     DESTINATION lib/${PROJECT_NAME})
+
+# Launch files, ocs2 configs and ROS parameters
+install(
+  DIRECTORY config launch
+  DESTINATION share/${PROJECT_NAME}
+)
 
 ament_package()

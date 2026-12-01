@@ -37,6 +37,31 @@ namespace legged_state_estimator
     loadData::loadStdVector(filename, fieldName + ".contactFrames", 
       settings.contact_frames, verbose);
 
+    // One radius for each contact frame, 0.0 for point or surface contacts
+    loadData::loadStdVector(filename, fieldName + ".contactSphereRadii", 
+      settings.contact_sphere_radii, verbose);
+    if(settings.contact_sphere_radii.size() != settings.contact_frames.size())
+    {
+      throw std::invalid_argument("[LeggedStateEstimator] contactSphereRadii size is "
+        + std::to_string(settings.contact_sphere_radii.size()) + ", but should be "
+        + std::to_string(settings.contact_frames.size()));
+    }
+
+    // Liftoff anticipation, required (threshold 0.0 disables it)
+    if(!pt.get_child_optional(fieldName + ".liftoffVelocityThreshold") ||
+       !pt.get_child_optional(fieldName + ".liftoffSamples") ||
+       !pt.get_child_optional(fieldName + ".liftoffNoiseVelocity"))
+    {
+      throw std::invalid_argument("[LeggedStateEstimator] liftoffVelocityThreshold, liftoffSamples and "
+        "liftoffNoiseVelocity must be set (0.0 threshold or noise velocity disables it)");
+    }
+    loadData::loadPtreeValue(pt, settings.liftoff_velocity_threshold, 
+      fieldName + ".liftoffVelocityThreshold", verbose);
+    loadData::loadPtreeValue(pt, settings.liftoff_samples, 
+      fieldName + ".liftoffSamples", verbose);
+    loadData::loadPtreeValue(pt, settings.liftoff_noise_velocity, 
+      fieldName + ".liftoffNoiseVelocity", verbose);
+
     loadData::loadPtreeValue(pt, settings.use_contact_estimator, 
       fieldName + ".useContactEstimator", verbose);
 
@@ -49,9 +74,9 @@ namespace legged_state_estimator
       const size_t beta0_size = settings.contact_estimator_settings.beta0.size();
       if(beta0_size != contact_frames_size)
       {
-        std::string message = "[LeggedStateEstimator] beta0 size is " +  beta0_size;
+        std::string message = "[LeggedStateEstimator] beta0 size is " + std::to_string(beta0_size);
         message += ", but should be ";
-        message += contact_frames_size;
+        message += std::to_string(contact_frames_size);
         throw std::invalid_argument(message);
       }
 
@@ -60,9 +85,9 @@ namespace legged_state_estimator
       const size_t beta1_size = settings.contact_estimator_settings.beta1.size();
       if(beta1_size != contact_frames_size)
       {
-        std::string message = "[LeggedStateEstimator] beta1 size is " +  beta1_size;
+        std::string message = "[LeggedStateEstimator] beta1 size is " + std::to_string(beta1_size);
         message += ", but should be ";
-        message += contact_frames_size;
+        message += std::to_string(contact_frames_size);
         throw std::invalid_argument(message);
       }
 
@@ -100,6 +125,12 @@ namespace legged_state_estimator
     settings.inekf_noise_params.setAccelerometerBiasNoise(acceleration_bias_noise);
     settings.inekf_noise_params.setContactNoise(contact_noise);
 
+    // Optional, default when not set
+    loadData::loadPtreeValue(pt, settings.initial_gyroscope_bias_noise, 
+      fieldName + ".noiseSettings.initialGyroscopeBiasNoise", verbose);
+    loadData::loadPtreeValue(pt, settings.initial_accelerometer_bias_noise, 
+      fieldName + ".noiseSettings.initialAccelerometerBiasNoise", verbose);
+
     loadData::loadPtreeValue(pt, settings.dynamic_contact_estimation, 
       fieldName + ".dynamicContactEstimation", verbose);
 
@@ -112,8 +143,6 @@ namespace legged_state_estimator
     loadData::loadPtreeValue(pt, settings.sampling_time, 
       fieldName + ".samplingTime", verbose);
 
-    loadData::loadPtreeValue(pt, settings.lpf_gyro_cutoff_frequency, 
-      fieldName + ".lpfGyroCutoffFrequency", verbose);
 
     loadData::loadPtreeValue(pt, settings.lpf_gyro_accel_cutoff_frequency, 
       fieldName + ".lpfGyroAccelCutoffFrequency", verbose);
