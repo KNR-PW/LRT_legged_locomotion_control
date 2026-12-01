@@ -32,6 +32,8 @@ set(THIS_PACKAGE_DEPENDS
   nav_msgs
   contact_msgs
   legged_locomotion_msgs
+  terrain_model
+  convex_plane_decomposition_msgs
 )
 
 foreach(Dependency IN ITEMS ${THIS_PACKAGE_DEPENDS})

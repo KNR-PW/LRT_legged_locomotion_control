@@ -22,6 +22,7 @@
 
 #include <deque>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -39,6 +40,10 @@
 #include <nav_msgs/msg/odometry.hpp>
 
 #include <contact_msgs/msg/contacts.hpp>
+
+#include <convex_plane_decomposition_msgs/msg/planar_terrain.hpp>
+
+#include <terrain_model/core/TerrainModel.hpp>
 
 namespace legged_state_estimator_ros2
 {
@@ -104,6 +109,17 @@ namespace legged_state_estimator_ros2
       bool readContacts(const contact_msgs::msg::Contacts& contacts);
 
       void processContacts(const contact_msgs::msg::Contacts::ConstSharedPtr contacts);
+
+      /** Creates terrain model from planar terrain (own callback group, in parallel to sensor callbacks) */
+      void processPlanarTerrain(
+        const convex_plane_decomposition_msgs::msg::PlanarTerrain::ConstSharedPtr planarTerrain);
+
+      /**
+       * Ground normals of end effectors in contact from the terrain model (as in MPC): normal of the
+       * plane under the end effector at touchdown and for every new terrain, kept until liftoff.
+       * Without terrain normals are z
+       */
+      void updateGroundNormals();
 
       // Helper data
       size_t endEffectorNum_ = 0;
@@ -191,6 +207,21 @@ namespace legged_state_estimator_ros2
 
       // Maximum time without contacts messages (receive time), estimator is deactivated after that
       rclcpp::Duration contactsTimeout_ = rclcpp::Duration(0, 0);
+
+      // Terrain from the plane decomposition node. Model creation runs in own callback group, so it
+      // does not delay IMU and joint states. Guarded by terrainMutex_: world frame, model and its version
+      rclcpp::CallbackGroup::SharedPtr terrainCallbackGroup_;
+      rclcpp::Subscription<convex_plane_decomposition_msgs::msg::PlanarTerrain>::SharedPtr planarTerrainSubscriber_;
+      std::mutex terrainMutex_;
+      std::string terrainWorldFrame_;
+      std::shared_ptr<const terrain_model::TerrainModel> terrainModel_;
+      size_t terrainVersion_ = 0;
+
+      // Ground normals given to the estimator, used only by sensor callbacks. Terrain version
+      // of every normal (0: no terrain) and contact states of the last correction
+      std::vector<vector3_t> groundNormals_;
+      std::vector<size_t> groundNormalTerrainVersions_;
+      std::vector<bool> previousGroundContacts_;
   };  
 } // namespace legged_state_estimator_ros2
 

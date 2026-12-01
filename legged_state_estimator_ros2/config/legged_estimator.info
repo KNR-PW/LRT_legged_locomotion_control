@@ -22,6 +22,18 @@ legged_state_estimator
     [3] 0.035
   }
 
+  ; Liftoff anticipation (contact flags drop late, the rising foot moves the base height estimate down):
+  ; contact ends when the end effector moves away from the ground faster than liftoffVelocityThreshold [m/s]
+  ; for liftoffSamples corrections in a row. Stance feet move up to ~0.09 m/s (sim). 0.0: disabled.
+  liftoffVelocityThreshold 0.08
+  liftoffSamples 2
+
+  ; Soft liftoff anticipation: kinematics noise of a foot in contact is multiplied by
+  ; 1 + (v / liftoffNoiseVelocity)^2, v is its velocity away from the ground [m/s]. 0.0: disabled.
+  ; Replays (bag_111201, bag_121612) with the threshold above: height drift -0.20 / -0.56 mm/s without it,
+  ; +0.07 / -0.27 mm/s with 0.0075, horizontal drift ~5 times smaller. Lower values over-correct
+  liftoffNoiseVelocity 0.0075
+
   useContactEstimator false
 
   contactEstimatorSettings

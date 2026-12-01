@@ -7,6 +7,8 @@
 
 #include <tf2_eigen/tf2_eigen.hpp>
 
+#include <terrain_model/segmented_planes_model/SegmentedPlanesMessageConversion.hpp>
+
 namespace legged_state_estimator_ros2
 {
   using namespace ocs2;
@@ -145,6 +147,16 @@ namespace legged_state_estimator_ros2
 
     endEffectorNum_ = estimatorSettings.contact_frames.size();
 
+    // New estimator has flat ground (normals z) until normals are taken from the terrain,
+    // terrain itself is kept (it is in the world frame)
+    groundNormals_.assign(endEffectorNum_, vector3_t::UnitZ());
+    groundNormalTerrainVersions_.assign(endEffectorNum_, 0);
+    previousGroundContacts_.assign(endEffectorNum_, false);
+    {
+      std::lock_guard<std::mutex> lock(terrainMutex_);
+      terrainWorldFrame_ = estimatorSettings.world_frame;
+    }
+
     // Sensor data and buffers, sized once
     const size_t jointNum = jointNames_.size();
     jointPositions_ = vector_t::Zero(jointNum);
@@ -198,6 +210,18 @@ namespace legged_state_estimator_ros2
     {
       contactsSubscriber_.reset();
     }
+
+    // Planar terrain subscriber (plane decomposition node), ground normals under end effectors.
+    // Own callback group, terrain model creation must not delay IMU and joint states
+    terrainCallbackGroup_ = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+    auto terrainSubscriptionOptions = rclcpp::SubscriptionOptions();
+    terrainSubscriptionOptions.callback_group = terrainCallbackGroup_;
+
+    const std::string planarTerrainTopic = "/planar_terrain";
+    planarTerrainSubscriber_ = this->create_subscription<convex_plane_decomposition_msgs::msg::PlanarTerrain>(
+      planarTerrainTopic, rclcpp::QoS(1).reliable(),
+      std::bind(&LeggedStateEstimatorNode::processPlanarTerrain, this, std::placeholders::_1),
+      terrainSubscriptionOptions);
 
     // Base pose and twist estimate publisher (read by MPC and WBC controllers)
     const std::string odometryTopic = "/odom";
@@ -319,6 +343,9 @@ namespace legged_state_estimator_ros2
     {
       jointStatesEstimatePublisher_->on_activate();
     }
+
+    // End effectors in contact at activation get normals as at touchdown
+    std::fill(previousGroundContacts_.begin(), previousGroundContacts_.end(), false);
 
     estimatorRunning_ = true;
     RCLCPP_INFO(this->get_logger(), "Legged State Estimator activated successfully!");
@@ -786,6 +813,101 @@ namespace legged_state_estimator_ros2
   /******************************************************************************************************/
   /******************************************************************************************************/
   /******************************************************************************************************/
+  void LeggedStateEstimatorNode::processPlanarTerrain(
+    const convex_plane_decomposition_msgs::msg::PlanarTerrain::ConstSharedPtr planarTerrain)
+  {
+    // Runs in own callback group, in parallel to sensor callbacks and lifecycle transitions
+    std::string worldFrame;
+    {
+      std::lock_guard<std::mutex> lock(terrainMutex_);
+      worldFrame = terrainWorldFrame_;
+    }
+
+    std::shared_ptr<const terrain_model::TerrainModel> terrainModel;
+    try
+    {
+      // Terrain is not transformed, it has to be in the world frame. Distance field is not
+      // needed (only planes under end effectors are queried), it is the slowest part
+      terrainModel = terrain_model::createSegmentedPlanesTerrainModel(*planarTerrain, worldFrame, false);
+    }
+    catch(const std::exception& e)
+    {
+      // Previous terrain is kept
+      RCLCPP_ERROR_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
+        "Ignored planar terrain: %s", e.what());
+      return;
+    }
+
+    std::lock_guard<std::mutex> lock(terrainMutex_);
+    terrainModel_ = std::move(terrainModel);
+    ++terrainVersion_;
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  void LeggedStateEstimatorNode::updateGroundNormals()
+  {
+    std::shared_ptr<const terrain_model::TerrainModel> terrainModel;
+    size_t terrainVersion = 0;
+    {
+      std::lock_guard<std::mutex> lock(terrainMutex_);
+      terrainModel = terrainModel_;
+      terrainVersion = terrainVersion_;
+    }
+
+    const auto& contactStates = leggedStateEstimator_->getContactStates();
+    bool normalsChanged = false;
+
+    for(size_t i = 0; i < endEffectorNum_; ++i)
+    {
+      const auto contactIt = contactStates.find(static_cast<int>(i));
+      const bool inContact = contactIt != contactStates.end() && contactIt->second;
+      const bool touchdown = inContact && !previousGroundContacts_[i];
+      previousGroundContacts_[i] = inContact;
+
+      // Without terrain normals stay z. Normal is taken at touchdown and for every new terrain
+      if(!terrainModel || !inContact ||
+         (!touchdown && groundNormalTerrainVersions_[i] == terrainVersion))
+      {
+        continue;
+      }
+
+      // Not tried again with the same terrain until next touchdown
+      groundNormalTerrainVersions_[i] = terrainVersion;
+
+      try
+      {
+        // Plane under the end effector frame along gravity, as in MPC
+        const vector3_t position = leggedStateEstimator_->getContactPositionEstimate(static_cast<int>(i));
+        const vector3_t normal = terrainModel->getLocalTerrainAtPositionInWorldAlongGravity(
+          position).getSurfaceNormalInWorld();
+
+        if(!normal.allFinite() || normal.norm() < 1e-6)
+        {
+          throw std::runtime_error("terrain normal is zero or not finite");
+        }
+
+        groundNormals_[i] = normal;
+        normalsChanged = true;
+      }
+      catch(const std::exception& e)
+      {
+        // Previous normal is kept
+        RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
+          "Ground normal of end effector %zu not updated: %s", i, e.what());
+      }
+    }
+
+    if(normalsChanged)
+    {
+      leggedStateEstimator_->setGroundNormals(groundNormals_);
+    }
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
   ocs2::scalar_t LeggedStateEstimatorNode::toEstimatorTime(const rclcpp::Time& time) const
   {
     // Relative time, absolute ROS time in double resolves only ~0.24 us
@@ -889,6 +1011,9 @@ namespace legged_state_estimator_ros2
       estimateAvailable_ = true;
 
       publishEstimates(fromEstimatorTime(leggedStateEstimator_->getEstimateTime()));
+
+      // After publishing, normals are used by the next corrections
+      updateGroundNormals();
     }
     catch(const std::exception& e)
     {

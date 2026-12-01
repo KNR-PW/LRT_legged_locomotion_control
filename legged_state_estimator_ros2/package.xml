@@ -18,6 +18,8 @@
   <depend>nav_msgs</depend>
   <depend>contact_msgs</depend>
   <depend>legged_locomotion_msgs</depend>
+  <depend>terrain_model</depend>
+  <depend>convex_plane_decomposition_msgs</depend>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
