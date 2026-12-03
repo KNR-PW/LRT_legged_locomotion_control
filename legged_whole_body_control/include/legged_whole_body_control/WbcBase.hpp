@@ -69,8 +69,9 @@ namespace legged_whole_body_control
 
       struct TorqueRateLimitsTaskSettings
       {
-        // Maximum change of joint torques per second [Nm/s], must be positive. Change between two
-        // solutions is maximumTorqueRate / desiredFrequency (one WBC period)
+        // Maximum change of joint torques per second [Nm/s], must be positive. Change since the last
+        // solution is maximumTorqueRate * max(1 / desiredFrequency, time since the last solution):
+        // one WBC period between solutions, bigger after unsolved problems (previous command kept)
         ocs2::scalar_t maximumTorqueRate = 0.0;
       };
     
