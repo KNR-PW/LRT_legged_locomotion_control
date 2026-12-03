@@ -21,6 +21,9 @@
 
 #include <legged_locomotion_mpc/precomputation/LeggedPrecomputation.hpp>
 
+#include <cmath>
+#include <stdexcept>
+
 namespace legged_locomotion_mpc
 {
 
@@ -30,10 +33,17 @@ namespace legged_locomotion_mpc
   /******************************************************************************************************/
   NormalVelocityConstraint::NormalVelocityConstraint(
     const LeggedReferenceManager& referenceManager,
-    size_t endEffectorIndex): 
+    size_t endEffectorIndex, scalar_t errorGain):
       StateInputConstraint(ConstraintOrder::Linear),
       referenceManager_(referenceManager),
-      endEffectorIndex_(endEffectorIndex) {}
+      endEffectorIndex_(endEffectorIndex),
+      errorGain_(errorGain)
+  {
+    if(!std::isfinite(errorGain_) || errorGain_ < 0.0)
+    {
+      throw std::invalid_argument("[NormalVelocityConstraint]: Error gain smaller than 0.0 or not finite!");
+    }
+  }
 
   /******************************************************************************************************/
   /******************************************************************************************************/
@@ -74,10 +84,21 @@ namespace legged_locomotion_mpc
     const vector3_t& velocity = 
       leggedPrecomputation.getEndEffectorLinearVelocity(endEffectorIndex_);
     
-    const vector3_t& referenceVelocity = 
+    const vector3_t& referenceVelocity =
       leggedPrecomputation.getReferenceEndEffectorLinearVelocity(endEffectorIndex_);
 
-    return (vector_t(1) << surfaceNormal.dot(velocity - referenceVelocity)).finished();
+    scalar_t value = surfaceNormal.dot(velocity - referenceVelocity);
+
+    // Feedback of the position error along the normal
+    if(errorGain_ > 0.0)
+    {
+      const vector3_t& position = leggedPrecomputation.getEndEffectorPosition(endEffectorIndex_);
+      const vector3_t& referencePosition =
+        leggedPrecomputation.getReferenceEndEffectorPosition(endEffectorIndex_);
+      value += errorGain_ * surfaceNormal.dot(position - referencePosition);
+    }
+
+    return (vector_t(1) << value).finished();
   }
 
   /******************************************************************************************************/
@@ -103,10 +124,23 @@ namespace legged_locomotion_mpc
       leggedPrecomputation.getEndEffectorLinearVelocityDerivatives(endEffectorIndex_);
 
     VectorFunctionLinearApproximation constraint;
-    
+
     constraint.f = (vector_t(1) << surfaceNormal.dot(velocity - referenceVelocity)).finished();
     constraint.dfdx = surfaceNormal.transpose() * velocityDerivatives.dfdx;
     constraint.dfdu = surfaceNormal.transpose() * velocityDerivatives.dfdu;
+
+    // Feedback of the position error along the normal (position depends only on the state)
+    if(errorGain_ > 0.0)
+    {
+      const vector3_t& position = leggedPrecomputation.getEndEffectorPosition(endEffectorIndex_);
+      const vector3_t& referencePosition =
+        leggedPrecomputation.getReferenceEndEffectorPosition(endEffectorIndex_);
+      const auto& positionDerivatives =
+        leggedPrecomputation.getEndEffectorPositionDerivatives(endEffectorIndex_);
+
+      constraint.f(0) += errorGain_ * surfaceNormal.dot(position - referencePosition);
+      constraint.dfdx.noalias() += errorGain_ * surfaceNormal.transpose() * positionDerivatives.dfdx;
+    }
 
     return constraint;
   }

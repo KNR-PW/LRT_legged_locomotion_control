@@ -21,6 +21,13 @@ swing_planner_static_settings
   referenceExtensionAfterHorizon  1.2
 
   maxSwingHeightAdaptation        1.3
+
+  endEffectorHeightsAboveTerrain
+  {
+    [0] 0.035
+    [1] 0.0
+    [2] 0.02
+  }
 }
 
 swing_planner_dynamic_settings

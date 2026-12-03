@@ -90,6 +90,7 @@ static void SwingTrajectoryPlanner_UPDATE_AND_GENERATE(benchmark::State & state)
     modelInfo, modelName);
 
   SwingTrajectoryPlanner::StaticSettings swingStaticSettings;
+  swingStaticSettings.endEffectorHeightsAboveTerrain = std::vector<scalar_t>(4, 0.0);
   SwingTrajectoryPlanner::DynamicSettings swingDynamicSettings;
 
   SwingTrajectoryPlanner swingPlanner(modelInfo, swingStaticSettings, 

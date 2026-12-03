@@ -7,6 +7,7 @@
 
 #include <cmath>
 #include <stdexcept>
+#include <string>
 
 #include <boost/property_tree/info_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
@@ -31,19 +32,25 @@ namespace legged_locomotion_mpc
 
     namespace
     {
-      // End effector frames are on the terrain when heights above terrain are not set
-      SwingTrajectoryPlanner::StaticSettings withHeightsAboveTerrain(
+      // Heights above terrain are required: one finite, not negative height for each end effector
+      // (0.0: end effector frame is on the contact surface)
+      SwingTrajectoryPlanner::StaticSettings checkHeightsAboveTerrain(
         SwingTrajectoryPlanner::StaticSettings settings, size_t endEffectorNum)
       {
-        auto& heightsAboveTerrain = settings.endEffectorHeightsAboveTerrain;
-        if(heightsAboveTerrain.empty())
+        const auto& heightsAboveTerrain = settings.endEffectorHeightsAboveTerrain;
+        if(heightsAboveTerrain.size() != endEffectorNum)
         {
-          heightsAboveTerrain.assign(endEffectorNum, 0.0);
+          throw std::invalid_argument("[SwingTrajectoryPlanner]: Number of end effector heights above terrain ("
+            + std::to_string(heightsAboveTerrain.size()) + ") different than number of end effectors ("
+            + std::to_string(endEffectorNum) + "), 0.0 for end effector frames on the contact surface!");
         }
-        else if(heightsAboveTerrain.size() != endEffectorNum)
+        for(const scalar_t height: heightsAboveTerrain)
         {
-          throw std::invalid_argument("[SwingTrajectoryPlanner]: Number of end effector heights above terrain "
-            "different than number of end effectors!");
+          if(!std::isfinite(height) || height < 0.0)
+          {
+            throw std::invalid_argument("[SwingTrajectoryPlanner]: End effector height above terrain "
+              "smaller than 0.0 or not finite!");
+          }
         }
         return settings;
       }
@@ -63,7 +70,7 @@ namespace legged_locomotion_mpc
       DynamicSettings initDynamicSettings,
       const forwardKinematics &forwardKinematics,
       const OverExtensionPenalty& overExtensionPenalty): modelInfo_(std::move(info)),
-        staticSettings_(withHeightsAboveTerrain(std::move(staticSettings),
+        staticSettings_(checkHeightsAboveTerrain(std::move(staticSettings),
           modelInfo_.numThreeDofContacts + modelInfo_.numSixDofContacts)),
         dynamicSettings_(std::move(initDynamicSettings)),
         forwardKinematics_(forwardKinematics),
@@ -857,11 +864,19 @@ namespace legged_locomotion_mpc
         throw std::invalid_argument("[SwingTrajectoryPlanner]: Max swing height adaptation smaller than 0.0!");
       }
 
-      // Optional (0.0 for every end effector), number of heights is checked in SwingTrajectoryPlanner constructor
+      // Required geometry setting (0.0 for end effector frames on the contact surface), number of heights
+      // is checked in SwingTrajectoryPlanner constructor
       const std::string heightsName = fieldName + ".endEffectorHeightsAboveTerrain";
-      if(pt.get_child_optional(heightsName))
+      if(!pt.get_child_optional(heightsName))
       {
-        loadData::loadStdVector(filename, heightsName, settings.endEffectorHeightsAboveTerrain, verbose);
+        throw std::invalid_argument("[SwingTrajectoryPlanner]: " + heightsName + " must be set, one height for "
+          "each end effector (0.0 for end effector frames on the contact surface)!");
+      }
+      loadData::loadStdVector(filename, heightsName, settings.endEffectorHeightsAboveTerrain, verbose);
+      if(settings.endEffectorHeightsAboveTerrain.empty())
+      {
+        throw std::invalid_argument("[SwingTrajectoryPlanner]: " + heightsName + " is empty, one height for "
+          "each end effector is required (0.0 for end effector frames on the contact surface)!");
       }
       for(const scalar_t height: settings.endEffectorHeightsAboveTerrain)
       {
