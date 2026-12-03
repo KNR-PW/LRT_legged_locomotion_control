@@ -546,6 +546,17 @@ swing_planner_static_settings
   referenceExtensionAfterHorizon  1.0
 
   maxSwingHeightAdaptation        0.3
+
+  ; Height of end effector frame above terrain in contact [m], in end effector order (3 DoF, then 6 DoF).
+  ; Demo keeps 0.0 (frames planned on the terrain, as before this key was required). Meldog feet are
+  ; 0.035 m spheres with frames in their centres (legged_locomotion_mpc_ros2/config/legged_model.info)
+  endEffectorHeightsAboveTerrain
+  {
+    [0] 0.0 ; RFF_link
+    [1] 0.0 ; RRF_link
+    [2] 0.0 ; LFF_link
+    [3] 0.0 ; LRF_link
+  }
 }
 
 swing_planner_dynamic_settings

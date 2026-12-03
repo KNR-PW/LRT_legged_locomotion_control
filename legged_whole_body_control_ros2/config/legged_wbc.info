@@ -188,8 +188,9 @@ wbc_base_settings
     frictionCoefficient 0.5
   }
 
-  ; Hard limit of joint torque changes between WBC solutions [Nm/s], 5000: 10 Nm per 2 ms (500 Hz).
-  ; Removes torque jumps at contact switches (up to 44 Nm per 2 ms in bag_171420, median 0.5),
+  ; Hard limit of joint torque changes since the last WBC solution [Nm/s], 5000: 10 Nm per 2 ms (500 Hz).
+  ; After unsolved problems (previous command kept) the allowed change grows with the time since the last
+  ; solution. Removes torque jumps at contact switches (up to 44 Nm per 2 ms in bag_171420, median 0.5),
   ; contact forces are built up a few ms later
   torqueRateLimitsSettings
   {

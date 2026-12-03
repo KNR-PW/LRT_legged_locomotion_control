@@ -35,6 +35,10 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #ifndef __LEGGED_STATE_ESTIMATOR_CONTACT_ESTIMATOR__
 #define __LEGGED_STATE_ESTIMATOR_CONTACT_ESTIMATOR__
 
+#include <array>
+#include <utility>
+#include <vector>
+
 #include <legged_state_estimator/types.hpp>
 #include <legged_state_estimator/robot_model.hpp>
 
@@ -70,17 +74,21 @@ namespace legged_state_estimator
 
   ///
   /// @class ContactEstimator
-  /// @brief Contact estimator.
+  /// @brief Contact estimator. Contact forces are estimated from the joint torques of
+  /// the leg of each contact, legs are found in the robot model, so the order of the
+  /// contact frames does not have to match the order of legs (joints) in the URDF.
   ///
-  class ContactEstimator 
+  class ContactEstimator
   {
     public:
       ///
       /// @brief Constructor.
-      /// @param[in] robot_model Robot model.
+      /// @param[in] robot_model Robot model. Every contact must be moved by exactly
+      /// 3 joints (3 DoF leg) and contacts must not share joints, otherwise
+      /// std::invalid_argument is thrown.
       /// @param[in] settings Contact estimator settings.
       ///
-      ContactEstimator(const RobotModel& robot_model, 
+      ContactEstimator(const RobotModel& robot_model,
         const ContactEstimatorSettings& settings);
       
       ///
@@ -183,6 +191,9 @@ namespace legged_state_estimator
       std::vector<ocs2::scalar_t> contact_probability_; 
       std::vector<ocs2::scalar_t> contact_force_covariance_;
       std::vector<std::pair<int, bool>> contact_state_;
+      // Indices of the joints of the leg of each contact in the joint vectors (qJ, dqJ, tauJ),
+      // ordered from the base to the contact
+      std::vector<std::array<int, 3>> contact_joint_indices_;
       int num_contacts_;
   };
 } // namespace legged_state_estimator

@@ -41,12 +41,14 @@ namespace legged_locomotion_mpc
           /** Velocity at the end of swing */
           ocs2::scalar_t touchDownVelocity = 0.0;
           
-          /** 
-           * Proportional gain for returning to the planned swing trajectory.
+          /**
+           * Proportional gain for returning to the planned swing trajectory along the terrain
+           * normal (used by NormalVelocityConstraint: nT (v - v_ref) + errorGain * nT (p - p_ref) = 0).
            * 10-90%-rise_time ~= 2.2 / errorGain
            * Alternatively can be measured as:
            * (velocity feedback) / (tracking error) ([m/s] / [m])
-           */ 
+           * 0.0: position error along the normal is not corrected
+           */
           ocs2::scalar_t errorGain = 0.0;
           
           /** Swing phases shorter than this time will be scaled down in height and velocity */ 
@@ -79,7 +81,8 @@ namespace legged_locomotion_mpc
           /**
            * Height of every end effector frame above the terrain when it is in contact [m],
            * e.g. radius of a spherical foot with its frame in the center. Planned footholds are
-           * moved by it along the terrain normal. Empty: 0.0 for every end effector.
+           * moved by it along the terrain normal. Required: one finite, not negative height for
+           * each end effector (3 DoF, then 6 DoF), 0.0 for end effector frames on the contact surface.
            */
           std::vector<ocs2::scalar_t> endEffectorHeightsAboveTerrain;
         };

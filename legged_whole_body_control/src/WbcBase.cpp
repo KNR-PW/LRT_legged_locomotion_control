@@ -844,11 +844,14 @@ namespace legged_whole_body_control
       return Task(numberOfDecisionVariables_);
     }
 
-    // Commands are sent once per WBC period, so the change is limited per solution: repeated observation
-    // times and unsolved problems (previous command kept) do not allow bigger changes.
+    // Change is limited since the last solution, commands are sent once per WBC period, so at least
+    // one period: repeated observation times do not allow bigger changes. Unsolved problems keep the
+    // previous command, so the allowed change grows with time and the problem becomes feasible again
+    // (with the change of one period only, it stayed infeasible until the deactivation of WBC).
     // tau <= tau_prev + max_change, -tau <= -(tau_prev - max_change). Previous solution satisfies the
     // torque limits, so both constraints together are always feasible
-    const scalar_t maximumChange = settings_.torqueRateLimitsSettings.maximumTorqueRate * period;
+    const scalar_t maximumChange = settings_.torqueRateLimitsSettings.maximumTorqueRate
+      * std::max(period, time - solutionTime_);
     const size_t startIndex = info_.generalizedCoordinatesNum + 3 * info_.numThreeDofContacts + 6 * info_.numSixDofContacts;
     const vector_t previousTorques = currentResult_.tail(info_.actuatedDofNum);
 

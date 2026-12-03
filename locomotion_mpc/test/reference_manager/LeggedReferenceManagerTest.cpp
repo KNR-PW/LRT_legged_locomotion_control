@@ -92,6 +92,7 @@ TEST(LeggedReferenceManagerTest, getContactFlags)
     modelInfo, modelName);
 
   SwingTrajectoryPlanner::StaticSettings swingStaticSettings;
+  swingStaticSettings.endEffectorHeightsAboveTerrain = std::vector<scalar_t>(4, 0.0);
   SwingTrajectoryPlanner::DynamicSettings swingDynamicSettings;
   swingDynamicSettings.phases.resize(4);
   swingDynamicSettings.swingHeights.resize(4);
@@ -270,6 +271,7 @@ TEST(LeggedReferenceManagerTest, getTerrainModel)
     modelInfo, modelName);
 
   SwingTrajectoryPlanner::StaticSettings swingStaticSettings;
+  swingStaticSettings.endEffectorHeightsAboveTerrain = std::vector<scalar_t>(4, 0.0);
   SwingTrajectoryPlanner::DynamicSettings swingDynamicSettings;
   swingDynamicSettings.phases.resize(4);
   swingDynamicSettings.swingHeights.resize(4);
@@ -442,6 +444,7 @@ TEST(LeggedReferenceManagerTest, getEndEffectorTrajectoryPoint)
     modelInfo, modelName);
 
   SwingTrajectoryPlanner::StaticSettings swingStaticSettings;
+  swingStaticSettings.endEffectorHeightsAboveTerrain = std::vector<scalar_t>(4, 0.0);
   SwingTrajectoryPlanner::DynamicSettings swingDynamicSettings;
   swingDynamicSettings.phases.resize(4);
   swingDynamicSettings.swingHeights.resize(4);
@@ -634,6 +637,7 @@ TEST(LeggedReferenceManagerTest, getEndEffectorConstraintMatrixes)
     modelInfo, modelName);
 
   SwingTrajectoryPlanner::StaticSettings swingStaticSettings;
+  swingStaticSettings.endEffectorHeightsAboveTerrain = std::vector<scalar_t>(4, 0.0);
   SwingTrajectoryPlanner::DynamicSettings swingDynamicSettings;
   swingDynamicSettings.phases.resize(4);
   swingDynamicSettings.swingHeights.resize(4);

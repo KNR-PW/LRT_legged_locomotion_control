@@ -449,13 +449,17 @@ namespace legged_locomotion_mpc
       optimalProblem_.costPtr->add("JointTorqueCost", std::move(jointTorqueCost));
     }
 
+    // Position error feedback of the normal velocity constraint (swing planner setting)
+    const scalar_t normalPositionErrorGain = loadSwingPlannerStaticSettings(modelFile,
+      "swing_planner_static_settings", false).errorGain;
+
     // Setup all constraints for each end effector
     for(size_t i = 0; i < endEffectorNum; ++i)
     {
       if(interfaceSettings_.useNormalVelocityConstraint)
       {
         auto normaVelocityConstraint = std::make_unique<NormalVelocityConstraint>(
-          *referenceManagerPtr_, i);
+          *referenceManagerPtr_, i, normalPositionErrorGain);
         
         const std::string name = "NormalVelocityConstraint_" + std::to_string(i);
         optimalProblem_.equalityConstraintPtr->add(name, 

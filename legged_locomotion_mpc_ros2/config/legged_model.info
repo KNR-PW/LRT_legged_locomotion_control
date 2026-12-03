@@ -526,7 +526,11 @@ swing_planner_static_settings
 
   touchDownVelocity               0.0
         
-  errorGain                       0.0
+  ; Feedback of the foot position error along the terrain normal in swing [1/s] (NormalVelocityConstraint:
+  ; n^T (v - v_ref) + errorGain * n^T (p - p_ref) = 0), 10-90% rise time ~= 2.2 / errorGain.
+  ; 0.0: error is never corrected, with it feet landed ~50 ms early and the plan went 5-12 mm into
+  ; the ground at planned touchdown (bags 2026-11-28/29, 1.67 Hz trot)
+  errorGain                       20.0
           
   swingTimeScale                  0.15
 

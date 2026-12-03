@@ -86,6 +86,7 @@ static void LeggedReferenceManager_PRESOLVE(benchmark::State & state)
     modelInfo, modelName);
 
   SwingTrajectoryPlanner::StaticSettings swingStaticSettings;
+  swingStaticSettings.endEffectorHeightsAboveTerrain = std::vector<scalar_t>(4, 0.0);
   SwingTrajectoryPlanner::DynamicSettings swingDynamicSettings;
 
   GaitPlanner gaitPlanner(staticParams, dynamicParams, modeSequenceTemplate, 

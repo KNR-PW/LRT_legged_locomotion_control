@@ -1,6 +1,8 @@
 #include <legged_state_estimator/contact_estimator.hpp>
 
 #include <cmath>
+#include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace legged_state_estimator 
@@ -20,7 +22,8 @@ namespace legged_state_estimator
       contact_probability_(robot_model.numContacts(), 0),
       contact_force_covariance_(robot_model.numContacts(), 0),
       contact_state_(),
-      num_contacts_(robot_model.numContacts()) 
+      contact_joint_indices_(robot_model.numContacts()),
+      num_contacts_(robot_model.numContacts())
   {
     if(settings.beta0.size() != num_contacts_)
     {
@@ -36,23 +39,46 @@ namespace legged_state_estimator
         + ", but must be equal to number of contacts: " + std::to_string(num_contacts_));
     }
 
-    // Contact force estimation assumes that contact i is moved only by joints 3*i, 3*i+1, 3*i+2
+    // Force of contact i is estimated from the torques of the joints of its leg, found in the model
+    // (joints between the base and the contact frame), so the order of contact frames is arbitrary
+    const std::vector<std::string> joint_names = robot_model.getJointNames();
+    const auto joint_name = [&](int joint_index)
+    {
+      return joint_index < static_cast<int>(joint_names.size()) ? joint_names[joint_index]
+        : std::to_string(joint_index);
+    };
+
+    // Contact moved by each joint, -1: none
+    std::vector<int> joint_contacts(robot_model.nJ(), -1);
     for(int  i = 0;  i < num_contacts_; ++i)
     {
-      const std::vector<int> joint_indices = robot_model.getContactJointVelocityIndices(i);
-      const std::vector<int> expected_indices{6 + 3 * i, 6 + 3 * i + 1, 6 + 3 * i + 2};
-      if(joint_indices != expected_indices)
+      const std::vector<int> velocity_indices = robot_model.getContactJointVelocityIndices(i);
+      if(velocity_indices.size() != 3)
       {
-        std::string actual_indices;
-        for(const int index : joint_indices)
+        std::string leg_joints;
+        for(const int index : velocity_indices)
         {
-          actual_indices += " " + std::to_string(index - 6);
+          leg_joints += " " + joint_name(index - 6);
         }
         throw std::invalid_argument(
           "[ContactEstimator] invalid robot model: contact " + std::to_string(i)
-          + " must be moved by exactly joints " + std::to_string(3 * i) + " " + std::to_string(3 * i + 1)
-          + " " + std::to_string(3 * i + 2) + ", but is moved by joints" + actual_indices
-          + ". Check that the order of contact frames matches the order of legs in the URDF.");
+          + " must be moved by exactly 3 joints (3 DoF leg), but is moved by "
+          + std::to_string(velocity_indices.size()) + " joints:" + leg_joints);
+      }
+
+      for(size_t k = 0; k < 3; ++k)
+      {
+        // Joint vectors (qJ, dqJ, tauJ) do not contain the floating base joint
+        const int joint_index = velocity_indices[k] - 6;
+        if(joint_contacts[joint_index] >= 0)
+        {
+          throw std::invalid_argument(
+            "[ContactEstimator] invalid robot model: contacts " + std::to_string(joint_contacts[joint_index])
+            + " and " + std::to_string(i) + " are moved by the same joint " + joint_name(joint_index)
+            + ", contact forces of one leg cannot be estimated from its joint torques");
+        }
+        joint_contacts[joint_index] = i;
+        contact_joint_indices_[i][k] = joint_index;
       }
     }
 
@@ -87,8 +113,8 @@ namespace legged_state_estimator
   ContactEstimator::ContactEstimator(): settings_(), contact_force_estimate_(), 
     contact_force_estimate_prev_(), contact_surface_normal_(), 
     normal_contact_force_estimate_(), normal_contact_force_estimate_prev_(), 
-    contact_probability_(), contact_force_covariance_(), contact_state_(), 
-    num_contacts_(0) { }
+    contact_probability_(), contact_force_covariance_(), contact_state_(),
+    contact_joint_indices_(), num_contacts_(0) { }
 
   /******************************************************************************************************/
   /******************************************************************************************************/
@@ -114,12 +140,22 @@ namespace legged_state_estimator
   void ContactEstimator::update(const RobotModel& robot_model, 
       const vector_t& tauJ) 
   {
-    for(int  i = 0;  i < num_contacts_; ++i) 
+    const auto joint_inverse_dynamics = robot_model.getJointInverseDynamics();
+    for(int  i = 0;  i < num_contacts_; ++i)
     {
+      // Jacobian and torques of the leg of the contact (its joints from the robot model)
+      const auto joint_contact_jacobian = robot_model.getJointContactJacobian(i);
+      matrix3_t leg_jacobian;
+      vector3_t leg_torque;
+      for(int k = 0; k < 3; ++k)
+      {
+        const int joint_index = contact_joint_indices_[i][k];
+        leg_jacobian.col(k) = joint_contact_jacobian.col(joint_index);
+        leg_torque(k) = tauJ(joint_index) - joint_inverse_dynamics(joint_index);
+      }
+
       // Estimate contact force from robot dynamics
-      const vector3_t contact_force = 
-        - robot_model.getJointContactJacobian(i).template block<3, 3>(0, i * 3).transpose().inverse() 
-        * (tauJ.template segment<3>(3 * i) - robot_model.getJointInverseDynamics().template segment<3>(3 * i));
+      const vector3_t contact_force = - leg_jacobian.transpose().inverse() * leg_torque;
 
       // Singular leg Jacobian (e.g. straight leg) gives non-finite force: leg is not in contact and
       // previous force is kept, otherwise the next covariance would be non-finite and break the filter

@@ -8,6 +8,8 @@
 #include <fstream>
 #include <limits>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <legged_whole_body_control/WbcBase.hpp>
 #include <legged_whole_body_control/WeightedWbc.hpp>
@@ -122,18 +124,21 @@ TEST_F(TorqueRateLimitsTest, formulation)
     return ((task.d_ * x - task.f_).array() <= 1e-9).all();
   };
 
-  // One WBC period later, with the same observation time (no new measurements) and after unsolved
-  // problems (previous command kept): the same change per solution
-  for(const scalar_t time: {1.002, 1.0, 1.006})
+  // One WBC period later and with the same observation time (no new measurements): change of one period.
+  // Three periods later (two unsolved problems, previous command kept): change of three periods
+  using TimeAndChange = std::pair<scalar_t, scalar_t>;
+  for(const auto& [time, maximumChange]: std::vector<TimeAndChange>{{1.002, 10.0}, {1.0, 10.0}, {1.006, 30.0}})
   {
     const Task task = wbc.formulateTorqueRateLimitsTask(time);
     ASSERT_EQ(task.d_.rows(), 6) << "time " << time;
     ASSERT_EQ(task.d_.cols(), static_cast<Eigen::Index>(info_.generalizedCoordinatesNum + 3 + info_.actuatedDofNum));
     EXPECT_EQ(task.a_.rows(), 0);
+    const scalar_t inside = maximumChange - 0.1;
+    const scalar_t outside = maximumChange + 0.1;
     EXPECT_TRUE(satisfied(task, previousTorques));
-    EXPECT_TRUE(satisfied(task, previousTorques + vector3_t(9.9, -9.9, 9.9))) << "time " << time;
-    EXPECT_FALSE(satisfied(task, previousTorques + vector3_t(10.1, 0.0, 0.0))) << "time " << time;
-    EXPECT_FALSE(satisfied(task, previousTorques - vector3_t(0.0, 0.0, 10.1))) << "time " << time;
+    EXPECT_TRUE(satisfied(task, previousTorques + vector3_t(inside, -inside, inside))) << "time " << time;
+    EXPECT_FALSE(satisfied(task, previousTorques + vector3_t(outside, 0.0, 0.0))) << "time " << time;
+    EXPECT_FALSE(satisfied(task, previousTorques - vector3_t(0.0, 0.0, outside))) << "time " << time;
   }
 
   // Outdated solution (more than 10 periods, e.g. after reactivation) or time going back: no limits
@@ -169,6 +174,50 @@ TEST_F(TorqueRateLimitsTest, torqueStepIsLimited)
   // Same torques before the step and after the transition
   EXPECT_LT((limitedTorques[4] - unlimitedTorques[4]).norm(), 1e-6);
   EXPECT_LT((limitedTorques.back() - unlimitedTorques.back()).norm(), 1e-6);
+}
+
+TEST_F(TorqueRateLimitsTest, allowedChangeGrowsAfterUnsolvedProblems)
+{
+  // Desired contact force steps from 40 N to 120 N, the step needs about 10.5 Nm (see torqueStepIsLimited)
+  const scalar_t rate = 2500.0;  // 5 Nm per 2 ms
+  WeightedWbc::Weights weights;
+  WeightedWbc unlimited(interface_, info_, createSettings(false, 0.0), weights);
+  WeightedWbc limited(interface_, info_, createSettings(true, rate), weights);
+
+  contact_flags_t contactFlags;
+  contactFlags[0] = true;
+  vector_t notFiniteState = state_;
+  notFiniteState(0) = std::numeric_limits<scalar_t>::quiet_NaN();
+
+  const auto solve = [&](WeightedWbc& wbc, scalar_t time, const vector_t& measuredState, scalar_t normalForce)
+  {
+    vector_t input = vector_t::Zero(info_.inputDim);
+    access_helper_functions::getContactForces(input, 0, info_) = vector3_t(0.0, 0.0, normalForce);
+    wbc.updateMeasured(time, measuredState, input);
+    wbc.updateDesired(time, state_, input);
+    wbc.updateContactFlags(time, contactFlags);
+    wbc.updateTerrainNormals(time, {vector3_t::UnitZ()});
+    return wbc.calculate(time);
+  };
+
+  for(size_t k = 0; k < 5; ++k)
+  {
+    ASSERT_TRUE(solve(limited, 0.002 * k, state_, 40.0));
+    ASSERT_TRUE(solve(unlimited, 0.002 * k, state_, 40.0));
+  }
+  const vector_t torquesBefore = limited.getJointTorque();
+
+  // Two unsolved problems (previous command kept), then the step: change of three periods (15 Nm) is allowed
+  ASSERT_FALSE(solve(limited, 0.010, notFiniteState, 120.0));
+  ASSERT_FALSE(solve(limited, 0.012, notFiniteState, 120.0));
+  ASSERT_TRUE(solve(limited, 0.014, state_, 120.0));
+  ASSERT_TRUE(solve(unlimited, 0.014, state_, 120.0));
+
+  // Step is bigger than the change of one period and the same as without the limit
+  const scalar_t step = (limited.getJointTorque() - torquesBefore).cwiseAbs().maxCoeff();
+  EXPECT_GT(step, rate * 0.002 + 1e-3);
+  EXPECT_LE(step, 3.0 * rate * 0.002 + 1e-4);
+  EXPECT_LT((limited.getJointTorque() - unlimited.getJointTorque()).norm(), 1e-6);
 }
 
 TEST_F(TorqueRateLimitsTest, failureReason)

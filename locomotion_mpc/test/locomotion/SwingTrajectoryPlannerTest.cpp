@@ -1,5 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
+#include <limits>
+
 #include <legged_locomotion_mpc/locomotion/SwingTrajectoryPlanner.hpp>
 
 #include <legged_locomotion_mpc/locomotion/GaitPlanner.hpp>
@@ -80,6 +84,7 @@ TEST(SwingTrajectoryPlannerTest, standingInPlace)
     modelInfo, modelName);
 
   SwingTrajectoryPlanner::StaticSettings swingStaticSettings;
+  swingStaticSettings.endEffectorHeightsAboveTerrain = std::vector<scalar_t>(4, 0.0);
   SwingTrajectoryPlanner::DynamicSettings swingDynamicSettings;
   scalar_t invertedPendulumHeight = initialBaseHeight;
   swingDynamicSettings.phases.resize(4);
@@ -248,6 +253,7 @@ TEST(SwingTrajectoryPlannerTest, TrotInPlace)
     modelInfo, modelName);
 
   SwingTrajectoryPlanner::StaticSettings swingStaticSettings;
+  swingStaticSettings.endEffectorHeightsAboveTerrain = std::vector<scalar_t>(4, 0.0);
   SwingTrajectoryPlanner::DynamicSettings swingDynamicSettings;
   scalar_t invertedPendulumHeight = initialBaseHeight;
   swingDynamicSettings.phases.resize(4);
@@ -414,6 +420,7 @@ TEST(SwingTrajectoryPlannerTest, Troting)
     modelInfo, modelName);
 
   SwingTrajectoryPlanner::StaticSettings swingStaticSettings;
+  swingStaticSettings.endEffectorHeightsAboveTerrain = std::vector<scalar_t>(4, 0.0);
   SwingTrajectoryPlanner::DynamicSettings swingDynamicSettings;
   scalar_t invertedPendulumHeight = initialBaseHeight;
   swingDynamicSettings.phases.resize(4);
@@ -617,6 +624,7 @@ TEST(SwingTrajectoryPlannerTest, loaders)
   EXPECT_TRUE(staticSettings.previousFootholdTimeDeadzone    == 0.9); 
   EXPECT_TRUE(staticSettings.referenceExtensionAfterHorizon  == 1.2);
   EXPECT_TRUE(staticSettings.maxSwingHeightAdaptation        == 1.3);
+  EXPECT_TRUE(staticSettings.endEffectorHeightsAboveTerrain  == std::vector<scalar_t>({0.035, 0.0, 0.02}));
 
   // Just for test
   FloatingBaseModelInfo modelInfo;
@@ -637,4 +645,59 @@ TEST(SwingTrajectoryPlannerTest, loaders)
   EXPECT_TRUE(dynamicSettings.phases == truePhases);
   EXPECT_TRUE(dynamicSettings.tangentialProgresses == trueTangentialProgresses);
   EXPECT_TRUE(dynamicSettings.tangentialVelocityFactors == trueTangentialVelocityFactors);
+}
+
+TEST(SwingTrajectoryPlannerTest, heightsAboveTerrainAreRequired)
+{
+  ocs2::PinocchioInterface interface = createPinocchioInterfaceFromUrdfFile(meldogWithBaseLinkUrdfFile, baseLink);
+  const FloatingBaseModelInfo modelInfo = createFloatingBaseModelInfo(interface, meldog3DofContactNames,
+    meldog6DofContactNames);
+  PinocchioForwardEndEffectorKinematicsCppAd forwardKinematics(interface, modelInfo, "meldogForwardKinematics");
+
+  ModelSettings modelSettings;
+  modelSettings.baseLinkName = baseLink;
+  modelSettings.endEffectorThreeDofNames = meldog3DofContactNames;
+  modelSettings.endEffectorSixDofNames = meldog6DofContactNames;
+  modelSettings.hipFrameNames = meldogHipNames;
+  OverExtensionPenalty::Settings penaltySettings;
+  OverExtensionPenalty penalty(interface, modelSettings, penaltySettings, modelInfo, "over_extension_penalty");
+
+  SwingTrajectoryPlanner::DynamicSettings dynamicSettings;
+  dynamicSettings.phases.assign(4, 0.5);
+  dynamicSettings.swingHeights.assign(4, 0.1);
+  dynamicSettings.tangentialProgresses.assign(4, 0.5);
+  dynamicSettings.tangentialVelocityFactors.assign(4, 1.0);
+
+  const auto create = [&](const std::vector<scalar_t>& heightsAboveTerrain)
+  {
+    SwingTrajectoryPlanner::StaticSettings staticSettings;
+    staticSettings.endEffectorHeightsAboveTerrain = heightsAboveTerrain;
+    SwingTrajectoryPlanner planner(modelInfo, staticSettings, dynamicSettings, forwardKinematics, penalty);
+    return planner.getStaticSettings().endEffectorHeightsAboveTerrain;
+  };
+
+  // One height for each end effector, 0.0 for frames on the contact surface
+  const std::vector<scalar_t> sphereRadii(4, 0.035);
+  EXPECT_EQ(create(sphereRadii), sphereRadii);
+  EXPECT_EQ(create(std::vector<scalar_t>(4, 0.0)), std::vector<scalar_t>(4, 0.0));
+  EXPECT_THROW(create({}), std::invalid_argument);
+  EXPECT_THROW(create({0.035, 0.035, 0.035}), std::invalid_argument);
+  EXPECT_THROW(create({0.035, 0.035, -0.01, 0.035}), std::invalid_argument);
+  EXPECT_THROW(create({0.035, std::numeric_limits<scalar_t>::quiet_NaN(), 0.035, 0.035}), std::invalid_argument);
+
+  // Loader: key is required, missing or empty block is an error
+  const auto load = [](const std::string& heights)
+  {
+    const std::string path = (std::filesystem::temp_directory_path()
+      / "swing_planner_heights_above_terrain_test.info").string();
+    std::ofstream file(path);
+    file << "swing_planner_static_settings\n{\n  liftOffVelocity 0.0\n" << heights << "}\n";
+    file.close();
+    return loadSwingPlannerStaticSettings(path, "swing_planner_static_settings", false);
+  };
+  EXPECT_EQ(load("  endEffectorHeightsAboveTerrain\n  {\n    [0] 0.035\n    [1] 0.0\n  }\n")
+    .endEffectorHeightsAboveTerrain, std::vector<scalar_t>({0.035, 0.0}));
+  EXPECT_THROW(load(""), std::invalid_argument);
+  EXPECT_THROW(load("  endEffectorHeightsAboveTerrain\n  {\n  }\n"), std::invalid_argument);
+  EXPECT_THROW(load("  endEffectorHeightsAboveTerrain\n  {\n    [0] -0.01\n  }\n"), std::invalid_argument);
 }

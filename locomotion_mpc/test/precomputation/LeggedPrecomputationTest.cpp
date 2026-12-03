@@ -99,6 +99,7 @@ TEST(LeggedPrecomputationTest, getEndEffector)
     modelInfo, kinematicsModelName);
 
   SwingTrajectoryPlanner::StaticSettings swingStaticSettings;
+  swingStaticSettings.endEffectorHeightsAboveTerrain = std::vector<scalar_t>(4, 0.0);
   SwingTrajectoryPlanner::DynamicSettings swingDynamicSettings;
   swingDynamicSettings.phases.resize(4);
   swingDynamicSettings.swingHeights.resize(4);
@@ -319,6 +320,7 @@ TEST(LeggedPrecomputationTest, getCollisionLinks)
     modelInfo, kinematicsModelName);
 
   SwingTrajectoryPlanner::StaticSettings swingStaticSettings;
+  swingStaticSettings.endEffectorHeightsAboveTerrain = std::vector<scalar_t>(4, 0.0);
   SwingTrajectoryPlanner::DynamicSettings swingDynamicSettings;
   swingDynamicSettings.phases.resize(4);
   swingDynamicSettings.swingHeights.resize(4);
@@ -540,6 +542,7 @@ TEST(LeggedPrecomputationTest, getTorque)
     modelInfo, kinematicsModelName);
 
   SwingTrajectoryPlanner::StaticSettings swingStaticSettings;
+  swingStaticSettings.endEffectorHeightsAboveTerrain = std::vector<scalar_t>(4, 0.0);
   SwingTrajectoryPlanner::DynamicSettings swingDynamicSettings;
   swingDynamicSettings.phases.resize(4);
   swingDynamicSettings.swingHeights.resize(4);
@@ -749,6 +752,7 @@ TEST(LeggedPrecomputationTest, getReference)
     modelInfo, kinematicsModelName);
 
   SwingTrajectoryPlanner::StaticSettings swingStaticSettings;
+  swingStaticSettings.endEffectorHeightsAboveTerrain = std::vector<scalar_t>(4, 0.0);
   SwingTrajectoryPlanner::DynamicSettings swingDynamicSettings;
   swingDynamicSettings.phases.resize(4);
   swingDynamicSettings.swingHeights.resize(4);

@@ -28,8 +28,12 @@
 namespace legged_locomotion_mpc
 {
     /**
-    * Specializes the CppAd version of normal to terrain
-    * linear velocity constraint on an end-effector linear velocity: nT (v(x, u) - v_ref)
+    * Normal to terrain linear velocity constraint of an end effector in swing with feedback of
+    * the position error along the normal:
+    * nT (v(x, u) - v_ref) + errorGain * nT (p(x) - p_ref) = 0
+    * The position error along the normal decays as exp(-errorGain * t). Without feedback
+    * (errorGain = 0) the position error is never corrected, e.g. an end effector that lifted off
+    * late stays below its swing reference and touches down early.
     */
   class NormalVelocityConstraint final: public ocs2::StateInputConstraint {
     public:
@@ -38,9 +42,11 @@ namespace legged_locomotion_mpc
        * Constructor
        * @param [in] referenceManager: Legged model ReferenceManager.
        * @param [in] endEffectorIndex: The 3 DoF or 6 DoF end effector index.
+       * @param [in] errorGain: Gain of the position error feedback [1/s], finite, not negative
+       * (0.0: velocity only). 10-90% rise time of the position error correction ~= 2.2 / errorGain
        */
       NormalVelocityConstraint(const LeggedReferenceManager &referenceManager,
-        size_t endEffectorIndex);
+        size_t endEffectorIndex, ocs2::scalar_t errorGain);
 
       ~NormalVelocityConstraint() override = default;
 
@@ -62,6 +68,7 @@ namespace legged_locomotion_mpc
 
       const LeggedReferenceManager& referenceManager_;
       const size_t endEffectorIndex_;
+      const ocs2::scalar_t errorGain_;
     };
 
 } // namespace legged_locomotion_mpc

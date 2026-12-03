@@ -552,6 +552,15 @@ swing_planner_static_settings
   referenceExtensionAfterHorizon  0.5
 
   maxSwingHeightAdaptation        0.05
+
+  ; Height of end effector frame above terrain in contact [m], in end effector order (3 DoF, then 6 DoF).
+  ; Demo keeps 0.0 (frames planned on the terrain, as before this key was required). Soles of the foot
+  ; collision boxes in melman.urdf are 0.038 m below the foot frames
+  endEffectorHeightsAboveTerrain
+  {
+    [0] 0.0 ; Right_Foot
+    [1] 0.0 ; Left_Foot
+  }
 }
 
 swing_planner_dynamic_settings
