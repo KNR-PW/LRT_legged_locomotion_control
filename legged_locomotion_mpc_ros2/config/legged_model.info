@@ -133,6 +133,11 @@ joint_torque_limits_soft_constraint_settings
   mu 0.1
 
   delta 0.01
+
+  ; MPC torque limits = URDF effort limits * torqueLimitScale, in (0, 1], required. Margin for the WBC:
+  ; in a flying bound (1.67 Hz, swing 0.55, bag_180013) front hip torques were at the 34.9 Nm limit
+  ; in the WBC 13-17 % of time. 0.85: 29.7 Nm
+  torqueLimitScale 0.85
 }
 
 self_collison_avoidance_soft_constraint_settings

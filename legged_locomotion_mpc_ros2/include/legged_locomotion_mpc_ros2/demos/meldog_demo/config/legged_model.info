@@ -145,6 +145,9 @@ joint_torque_limits_soft_constraint_settings
   mu 0.1
 
   delta 0.01
+
+  ; MPC torque limits = URDF effort limits * torqueLimitScale, in (0, 1], required
+  torqueLimitScale 1.0
 }
 
 self_collison_avoidance_soft_constraint_settings

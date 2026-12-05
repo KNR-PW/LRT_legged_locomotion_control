@@ -3,4 +3,6 @@ joint_torque_limits_soft_constraint_settings
   mu 0.5
 
   delta 0.6
+
+  torqueLimitScale 0.9
 }

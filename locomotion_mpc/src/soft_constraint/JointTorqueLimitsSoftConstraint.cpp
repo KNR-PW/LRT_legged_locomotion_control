@@ -20,6 +20,9 @@
 
 #include <legged_locomotion_mpc/soft_constraint/JointTorqueLimitsSoftConstraint.hpp>
 
+#include <cmath>
+#include <stdexcept>
+
 #include <boost/property_tree/info_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
 
@@ -40,8 +43,13 @@ namespace legged_locomotion_mpc
       StateInputCost(),
       info_(std::move(info)),
       torqueRelaxedBarrierPenaltyPtr_(new RelaxedBarrierPenalty(settings.barrierSettings)),
-      torqueLimits_(std::move(torqueLimits)), nominalTorqueOffset_(0.0)
+      torqueLimits_(settings.torqueLimitScale * torqueLimits), nominalTorqueOffset_(0.0)
   {
+    if(!std::isfinite(settings.torqueLimitScale) || settings.torqueLimitScale <= 0.0
+      || settings.torqueLimitScale > 1.0)
+    {
+      throw std::invalid_argument("[JointTorqueLimitsSoftConstraint]: Torque limit scale not in (0, 1]!");
+    }
 
     if(nominalTorques.size() != info_.actuatedDofNum)
     {
@@ -212,6 +220,20 @@ namespace legged_locomotion_mpc
     if(settings.barrierSettings.delta < 0.0)
     {
       throw std::invalid_argument("[JointTorqueLimitsSoftConstraint]: Relaxed barrier penalty delta smaller than 0.0!");
+    }
+
+    // Required (1.0: URDF limits)
+    if(!pt.get_child_optional(fieldName + ".torqueLimitScale"))
+    {
+      throw std::invalid_argument("[JointTorqueLimitsSoftConstraint]: " + fieldName
+        + ".torqueLimitScale must be set (1.0: URDF effort limits)!");
+    }
+    loadData::loadPtreeValue(pt, settings.torqueLimitScale, fieldName + ".torqueLimitScale", verbose);
+
+    if(!std::isfinite(settings.torqueLimitScale) || settings.torqueLimitScale <= 0.0
+      || settings.torqueLimitScale > 1.0)
+    {
+      throw std::invalid_argument("[JointTorqueLimitsSoftConstraint]: Torque limit scale not in (0, 1]!");
     }
 
     if(verbose) 
