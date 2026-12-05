@@ -677,8 +677,8 @@ TEST(SwingTrajectoryPlannerTest, heightsAboveTerrainAreRequired)
   };
 
   // One height for each end effector, 0.0 for frames on the contact surface
-  const std::vector<scalar_t> sphereRadii(4, 0.035);
-  EXPECT_EQ(create(sphereRadii), sphereRadii);
+  const std::vector<scalar_t> sphereRadiuses(4, 0.035);
+  EXPECT_EQ(create(sphereRadiuses), sphereRadiuses);
   EXPECT_EQ(create(std::vector<scalar_t>(4, 0.0)), std::vector<scalar_t>(4, 0.0));
   EXPECT_THROW(create({}), std::invalid_argument);
   EXPECT_THROW(create({0.035, 0.035, 0.035}), std::invalid_argument);
