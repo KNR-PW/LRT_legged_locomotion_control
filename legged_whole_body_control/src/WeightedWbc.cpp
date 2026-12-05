@@ -81,11 +81,10 @@ namespace legged_whole_body_control
   {
     WbcBase::calculate(time);
 
+    torqueRateLimitsRelaxationReason_.clear();
+
     // Stacked tasks always have (rows x numberOfDecisionVariables_) matrices, as expected by the solver
     const Task weightedTask = formulateWeightedTask();
-    const Task constraints = formulateConstraints(time);
-
-    constexpr double infinity = std::numeric_limits<scalar_t>::infinity();
 
     // H = a^T a, only the lower triangle is computed
     matrix_t H = matrix_t::Zero(numberOfDecisionVariables_, numberOfDecisionVariables_);
@@ -94,6 +93,62 @@ namespace legged_whole_body_control
 
     vector_t g(numberOfDecisionVariables_);
     g.noalias() = -weightedTask.a_.transpose() * weightedTask.b_;
+
+    // Previous result is kept when QP data is not finite
+    if(!H.allFinite() || !g.allFinite())
+    {
+      failureReason_ = "QP data is not finite";
+      return false;
+    }
+
+    // Empty without previous solution or when it is outdated
+    const Task torqueRateLimits = settings_.useTorqueRateLimitsTask ? formulateTorqueRateLimitsTask(time)
+      : Task(numberOfDecisionVariables_);
+    const bool torqueRateLimitsActive = torqueRateLimits.d_.rows() > 0;
+
+    std::string failureReason;
+    bool solved = solveQp(H, g, formulateConstraints(torqueRateLimitsActive ? &torqueRateLimits : nullptr),
+      failureReason);
+
+    // Hard torque rate limits can make the problem infeasible (e.g. after a contact switch) or lead to
+    // false infeasibility detections of the solver: problem is solved again without them, otherwise
+    // the previous command would be kept and the problem stays infeasible
+    if(!solved && torqueRateLimitsActive)
+    {
+      std::string relaxedFailureReason;
+      solved = solveQp(H, g, formulateConstraints(nullptr), relaxedFailureReason);
+
+      if(solved)
+      {
+        torqueRateLimitsRelaxationReason_ = failureReason;
+      }
+      else
+      {
+        failureReason += "; without torque rate limits: " + relaxedFailureReason;
+      }
+    }
+
+    // Previous result is kept when QP is not solved
+    if(!solved)
+    {
+      failureReason_ = failureReason;
+      return false;
+    }
+
+    failureReason_.clear();
+    currentResult_ = qpSolver_->results.x;
+    solutionTime_ = time;
+    solutionAvailable_ = true;
+    return true;
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  bool WeightedWbc::solveQp(const matrix_t& H, const vector_t& g, const Task& constraints,
+    std::string& failureReason)
+  {
+    constexpr double infinity = std::numeric_limits<scalar_t>::infinity();
 
     const size_t equalityConstraintsDimension = constraints.b_.size();
     const size_t inequalityConstraintsDimension = constraints.f_.size();
@@ -104,15 +159,14 @@ namespace legged_whole_body_control
     const auto& a = constraints.a_;
     const auto& d = constraints.d_;
 
-    // Previous result is kept when QP data is not finite
-    if(!H.allFinite() || !g.allFinite() || !a.allFinite() || !constraints.b_.allFinite()
-      || !d.allFinite() || !constraints.f_.allFinite())
+    if(!a.allFinite() || !constraints.b_.allFinite() || !d.allFinite() || !constraints.f_.allFinite())
     {
-      failureReason_ = "QP data is not finite";
+      failureReason = "QP data is not finite";
       return false;
     }
 
-    // Number of constraints depends on contact flags, solver must be recreated when it changes
+    // Number of constraints depends on contact flags (and torque rate limits), solver must be recreated
+    // when it changes
     const bool dimensionsChanged = !qpSolver_
       || static_cast<size_t>(qpSolver_->model.n_eq) != equalityConstraintsDimension
       || static_cast<size_t>(qpSolver_->model.n_in) != inequalityConstraintsDimension;
@@ -139,7 +193,7 @@ namespace legged_whole_body_control
 
     qpSolver_->solve();
 
-    // Previous result is kept when QP is not solved, solver is recreated after a failure
+    // Solver is recreated after a failure
     if(qpSolver_->results.info.status != proxqp::QPSolverOutput::PROXQP_SOLVED
       || !qpSolver_->results.x.allFinite())
     {
@@ -151,15 +205,11 @@ namespace legged_whole_body_control
              << ", dual residual " << info.dua_res << ", constraints: " << equalityConstraintsDimension
              << " equality, " << inequalityConstraintsDimension << " inequality"
              << (dimensionsChanged ? ", solver recreated" : "");
-      failureReason_ = reason.str();
+      failureReason = reason.str();
       qpSolver_.reset();
       return false;
     }
 
-    failureReason_.clear();
-    currentResult_ = qpSolver_->results.x;
-    solutionTime_ = time;
-    solutionAvailable_ = true;
     return true;
   }
 
@@ -202,7 +252,7 @@ namespace legged_whole_body_control
   /******************************************************************************************************/
   /******************************************************************************************************/
   /******************************************************************************************************/
-  Task WeightedWbc::formulateConstraints(ocs2::scalar_t time)
+  Task WeightedWbc::formulateConstraints(const Task* torqueRateLimits)
   {
     std::vector<Task> tasks;
     tasks.reserve(MAX_TASK_NUMBER);
@@ -231,9 +281,9 @@ namespace legged_whole_body_control
       constraints.emplace_back(tasks.emplace_back(formulateFrictionConeTask()));
     }
 
-    if(settings_.useTorqueRateLimitsTask)
+    if(torqueRateLimits != nullptr)
     {
-      constraints.emplace_back(tasks.emplace_back(formulateTorqueRateLimitsTask(time)));
+      constraints.emplace_back(*torqueRateLimits);
     }
 
     return Task::stack(constraints, numberOfDecisionVariables_);

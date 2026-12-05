@@ -51,7 +51,14 @@ namespace legged_whole_body_control
     private:
 
       Task formulateWeightedTask();
-      Task formulateConstraints(ocs2::scalar_t time);
+
+      // Torque rate limits are added when given (not nullptr)
+      Task formulateConstraints(const Task* torqueRateLimits);
+
+      // Solves the QP, keeps the solution in the solver. Returns false with the reason when it is not
+      // solved (solver is reset then)
+      bool solveQp(const ocs2::matrix_t& H, const ocs2::vector_t& g, const Task& constraints,
+        std::string& failureReason);
 
       std::unique_ptr<proxsuite::proxqp::dense::QP<ocs2::scalar_t>> qpSolver_;
 

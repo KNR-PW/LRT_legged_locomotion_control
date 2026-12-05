@@ -134,11 +134,11 @@ namespace legged_whole_body_control
     }
 
     // One radius for each 3 DoF end effector, 0.0 for point contacts
-    const auto& radii = settings_.contactSphereRadii;
-    if(radii.size() != info_.numThreeDofContacts || std::any_of(radii.cbegin(), radii.cend(),
+    const auto& radiuses = settings_.contactSphereRadiuses;
+    if(radiuses.size() != info_.numThreeDofContacts || std::any_of(radiuses.cbegin(), radiuses.cend(),
       [](scalar_t radius) { return !std::isfinite(radius) || radius < 0.0; }))
     {
-      throw std::invalid_argument("[WbcBase]: Contact sphere radii must have one finite, not negative "
+      throw std::invalid_argument("[WbcBase]: Contact sphere radiuses must have one finite, not negative "
         "radius for each 3 DoF end effector!");
     }
 
@@ -309,6 +309,14 @@ namespace legged_whole_body_control
   /******************************************************************************************************/
   /******************************************************************************************************/
   /******************************************************************************************************/
+  const std::string& WbcBase::getTorqueRateLimitsRelaxationReason() const
+  {
+    return torqueRateLimitsRelaxationReason_;
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
   Eigen::Ref<const vector6_t> WbcBase::getEndEffectorWrench(size_t endEffectorIndex) const
   {
     assert(endEffectorIndex >= info_.numThreeDofContacts);
@@ -374,7 +382,7 @@ namespace legged_whole_body_control
       // normal) v_c + r * n x omega is zero and contact force acts at this point. This point moves on the sphere
       // and stays at -r * n from the center, so derivative of the constraint is a_c + r * n x alpha
       // (no centripetal term, unlike for a point fixed to the end effector)
-      const scalar_t radius = settings_.contactSphereRadii[i];
+      const scalar_t radius = settings_.contactSphereRadiuses[i];
       if(radius > 0.0)
       {
         const vector3_t normal = terrainNormals_.empty() ? vector3_t::UnitZ() : terrainNormals_[i];
@@ -935,14 +943,14 @@ namespace legged_whole_body_control
     }
 
     // One radius for each 3 DoF end effector, 0.0 for point contacts
-    loadData::loadStdVector(filename, fieldName + ".contactSphereRadii", settings.contactSphereRadii, verbose);
-    if(settings.contactSphereRadii.size() != endEffectorThreeDofNames.size())
+    loadData::loadStdVector(filename, fieldName + ".contactSphereRadiuses", settings.contactSphereRadiuses, verbose);
+    if(settings.contactSphereRadiuses.size() != endEffectorThreeDofNames.size())
     {
-      throw std::invalid_argument("[WbcBase]: Number of contact sphere radii different than number of "
+      throw std::invalid_argument("[WbcBase]: Number of contact sphere radiuses different than number of "
         "3 DoF end effectors!");
     }
 
-    for(const scalar_t radius: settings.contactSphereRadii)
+    for(const scalar_t radius: settings.contactSphereRadiuses)
     {
       if(!std::isfinite(radius) || radius < 0.0)
       {

@@ -28,13 +28,13 @@ namespace
 {
   constexpr scalar_t sphereRadius = 0.035;
 
-  WbcBase::Settings createSettings(std::vector<scalar_t> contactSphereRadii)
+  WbcBase::Settings createSettings(std::vector<scalar_t> contactSphereRadiuses)
   {
     WbcBase::Settings settings;
     settings.worldLinkName = "world";
     settings.baseLinkName = "trunk_link";
     settings.endEffectorThreeDofNames = {footName};
-    settings.contactSphereRadii = std::move(contactSphereRadii);
+    settings.contactSphereRadiuses = std::move(contactSphereRadiuses);
     settings.endEffectorSettings.linearFeedForwardGain = {vector3_t::Ones()};
     settings.endEffectorSettings.linearProportionalGain = {vector3_t::Constant(100.0)};
     settings.endEffectorSettings.linearDerivativeGain = {vector3_t::Constant(20.0)};
@@ -196,9 +196,9 @@ TEST_F(RollingContactTest, swingTracksEndEffectorFrame)
   EXPECT_LT((trackingJacobian - frameJacobian).norm(), 1e-9);
 }
 
-TEST_F(RollingContactTest, wrongRadii)
+TEST_F(RollingContactTest, wrongRadiuses)
 {
-  // Radii are required, 0.0 for point contacts
+  // Radiuses are required, 0.0 for point contacts
   EXPECT_THROW(WbcBaseAccess wbc(interface_, info_, createSettings({})), std::invalid_argument);
   EXPECT_THROW(WbcBaseAccess wbc(interface_, info_, createSettings({0.01, 0.02})), std::invalid_argument);
   EXPECT_THROW(WbcBaseAccess wbc(interface_, info_, createSettings({-0.01})), std::invalid_argument);

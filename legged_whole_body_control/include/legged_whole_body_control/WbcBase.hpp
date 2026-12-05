@@ -83,10 +83,10 @@ namespace legged_whole_body_control
         std::vector<std::string> endEffectorThreeDofNames;
         std::vector<std::string> endEffectorSixDofNames;
 
-        // Radii of spherical 3 DoF end effectors [m] in endEffectorThreeDofNames order (required, 0.0: point
+        // Radiuses of spherical 3 DoF end effectors [m] in endEffectorThreeDofNames order (required, 0.0: point
         // contact), end effector frames are in sphere centers. Point touching the ground does not slip (sphere
         // rolls) and contact force acts at this point. 6 DoF contacts do not roll
-        std::vector<ocs2::scalar_t> contactSphereRadii;
+        std::vector<ocs2::scalar_t> contactSphereRadiuses;
 
         bool useDynamicsTask = true;
         bool useBaseTrackingTask = true;
@@ -152,6 +152,12 @@ namespace legged_whole_body_control
 
       /** Reason of the last failure of calculate(), empty after a solved problem */
       const std::string& getFailureReason() const;
+
+      /**
+       * Why the last problem solved by calculate() was solved without torque rate limits (problem with them
+       * was not solved), empty when torque rate limits were satisfied or not used
+       */
+      const std::string& getTorqueRateLimitsRelaxationReason() const;
 
    protected:
 
@@ -228,6 +234,9 @@ namespace legged_whole_body_control
 
     // Set by the solver when the problem is not solved
     std::string failureReason_;
+
+    // Set by the solver when the problem is solved only without torque rate limits
+    std::string torqueRateLimitsRelaxationReason_;
 
     ocs2::matrix_t jointActuationMatrix_;
 

@@ -31,7 +31,7 @@ namespace
     settings.worldLinkName = "world";
     settings.baseLinkName = "trunk_link";
     settings.endEffectorThreeDofNames = {footName};
-    settings.contactSphereRadii = {0.0};
+    settings.contactSphereRadiuses = {0.0};
     settings.desiredFrequency = 500.0;
 
     // Foot in contact, base and contact forces are tracked, joint accelerations come from the contact
@@ -59,6 +59,20 @@ namespace
       using WbcBase::WbcBase;
       using WbcBase::formulateTorqueRateLimitsTask;
 
+      void setSolution(scalar_t time, const vector_t& jointTorques)
+      {
+        currentResult_.tail(info_.actuatedDofNum) = jointTorques;
+        solutionTime_ = time;
+        solutionAvailable_ = true;
+      }
+  };
+
+  class WeightedWbcAccess: public WeightedWbc
+  {
+    public:
+      using WeightedWbc::WeightedWbc;
+
+      // Previous solution with given joint torques (e.g. computed for another contact state)
       void setSolution(scalar_t time, const vector_t& jointTorques)
       {
         currentResult_.tail(info_.actuatedDofNum) = jointTorques;
@@ -220,6 +234,57 @@ TEST_F(TorqueRateLimitsTest, allowedChangeGrowsAfterUnsolvedProblems)
   EXPECT_LT((limited.getJointTorque() - unlimited.getJointTorque()).norm(), 1e-6);
 }
 
+TEST_F(TorqueRateLimitsTest, solvedWithoutLimitsWhenInfeasible)
+{
+  // Friction cone: joint torques determine the contact force, torques far from the needed ones give
+  // a tangential force outside the cone
+  auto settings = createSettings(true, 2500.0);  // 5 Nm per 2 ms
+  settings.useFrictionConeTask = true;
+  auto unlimitedSettings = settings;
+  unlimitedSettings.useTorqueRateLimitsTask = false;
+
+  WeightedWbc::Weights weights;
+  WeightedWbcAccess limited(interface_, info_, settings, weights);
+  WeightedWbc unlimited(interface_, info_, unlimitedSettings, weights);
+
+  contact_flags_t contactFlags;
+  contactFlags[0] = true;
+  const auto solve = [&](WbcBase& wbc, scalar_t time)
+  {
+    vector_t input = vector_t::Zero(info_.inputDim);
+    access_helper_functions::getContactForces(input, 0, info_) = vector3_t(0.0, 0.0, 40.0);
+    wbc.updateMeasured(time, state_, input);
+    wbc.updateDesired(time, state_, input);
+    wbc.updateContactFlags(time, contactFlags);
+    wbc.updateTerrainNormals(time, {vector3_t::UnitZ()});
+    return wbc.calculate(time);
+  };
+
+  // Torques within the limit: problem with limits is solved
+  ASSERT_TRUE(solve(limited, 0.0));
+  ASSERT_TRUE(solve(limited, 0.002));
+  EXPECT_TRUE(limited.getTorqueRateLimitsRelaxationReason().empty());
+  ASSERT_TRUE(solve(unlimited, 0.002));
+  const vector_t neededTorques = unlimited.getJointTorque();
+
+  // Previous command with a big hip roll torque: needed torques are outside of the allowed change
+  vector_t previousTorques = neededTorques;
+  previousTorques(0) += 30.0;
+  limited.setSolution(0.002, previousTorques);
+
+  // Solved without torque rate limits (same result as without them), reason of the relaxation is given
+  ASSERT_TRUE(solve(limited, 0.004)) << limited.getFailureReason();
+  EXPECT_FALSE(limited.getTorqueRateLimitsRelaxationReason().empty());
+  EXPECT_TRUE(limited.getFailureReason().empty());
+  ASSERT_TRUE(solve(unlimited, 0.004));
+  EXPECT_LT((limited.getJointTorque() - unlimited.getJointTorque()).norm(), 1e-6);
+  EXPECT_GT((limited.getJointTorque() - previousTorques).cwiseAbs().maxCoeff(), 2.0 * 2500.0 * 0.002);
+
+  // Next problem is within the limits again
+  ASSERT_TRUE(solve(limited, 0.006));
+  EXPECT_TRUE(limited.getTorqueRateLimitsRelaxationReason().empty());
+}
+
 TEST_F(TorqueRateLimitsTest, failureReason)
 {
   WeightedWbc wbc(interface_, info_, createSettings(true, 5000.0), WeightedWbc::Weights());
@@ -260,7 +325,7 @@ TEST(TorqueRateLimitsSettingsTest, loader)
     std::ofstream file(path);
     file << "wbc_base_settings\n{\n  worldLinkName world\n  baseLinkName trunk_link\n"
          << "  endEffectorThreeDofNames\n  {\n    [0] foot_link\n  }\n  endEffectorSixDofNames\n  {\n  }\n"
-         << "  contactSphereRadii\n  {\n    [0] 0.0\n  }\n"
+         << "  contactSphereRadiuses\n  {\n    [0] 0.0\n  }\n"
          << "  useBaseTrackingTask false\n  useEndEffectorsTrackingTask false\n  useFrictionConeTask false\n"
          << "  desiredFrequency 500.0\n" << rateLimits << "}\n";
     file.close();

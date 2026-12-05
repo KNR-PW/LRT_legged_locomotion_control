@@ -545,6 +545,13 @@ namespace legged_whole_body_control_ros2
 
       consecutiveFailures_ = 0;
 
+      if(!wbcPtr_->getTorqueRateLimitsRelaxationReason().empty())
+      {
+        RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
+          "WBC problem solved without torque rate limits (with them: %s)",
+          wbcPtr_->getTorqueRateLimitsRelaxationReason().c_str());
+      }
+
       // Write directly into preallocated message vectors, no allocations
       auto& point = jointTrajectory_.points[0];
       const size_t jointNum = modelInfo_.actuatedDofNum;

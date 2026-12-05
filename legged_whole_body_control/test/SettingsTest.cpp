@@ -26,9 +26,9 @@ TEST(WbcBaseSettingsTest, loader)
   EXPECT_TRUE(settings.endEffectorSixDofNames[0] == "LFF_link");
   EXPECT_TRUE(settings.endEffectorSixDofNames[1] == "LRF_link");
 
-  ASSERT_EQ(settings.contactSphereRadii.size(), 2u);
-  EXPECT_NEAR(settings.contactSphereRadii[0], 0.01, eps);
-  EXPECT_NEAR(settings.contactSphereRadii[1], 0.02, eps);
+  ASSERT_EQ(settings.contactSphereRadiuses.size(), 2u);
+  EXPECT_NEAR(settings.contactSphereRadiuses[0], 0.01, eps);
+  EXPECT_NEAR(settings.contactSphereRadiuses[1], 0.02, eps);
 
   EXPECT_TRUE(settings.useDynamicsTask == true);
   EXPECT_TRUE(settings.useBaseTrackingTask == true);
