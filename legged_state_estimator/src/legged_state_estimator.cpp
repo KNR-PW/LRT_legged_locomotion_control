@@ -65,18 +65,18 @@ namespace legged_state_estimator
     }
 
     // One radius for each contact, 0.0 for point or surface contacts
-    contact_sphere_radii_ = settings.contact_sphere_radii;
-    if(contact_sphere_radii_.size() != robot_model_.numContacts())
+    contact_sphere_radiuses_ = settings.contact_sphere_radiuses;
+    if(contact_sphere_radiuses_.size() != robot_model_.numContacts())
     {
       throw std::invalid_argument(
-        "[LeggedStateEstimator] invalid argment: contact_sphere_radii.size() must be " + std::to_string(robot_model_.numContacts()));
+        "[LeggedStateEstimator] invalid argment: contact_sphere_radiuses.size() must be " + std::to_string(robot_model_.numContacts()));
     }
-    for(const scalar_t radius: contact_sphere_radii_)
+    for(const scalar_t radius: contact_sphere_radiuses_)
     {
       if(!std::isfinite(radius) || radius < 0.0)
       {
         throw std::invalid_argument(
-          "[LeggedStateEstimator] invalid argment: contact sphere radii must be finite and not negative");
+          "[LeggedStateEstimator] invalid argment: contact sphere radiuses must be finite and not negative");
       }
     }
     if(!std::isfinite(settings.liftoff_velocity_threshold) || settings.liftoff_velocity_threshold < 0.0 ||
@@ -744,7 +744,7 @@ namespace legged_state_estimator
 
     for(int  i = 0;  i < robot_model_.numContacts(); ++i)
     {
-      const scalar_t radius = contact_sphere_radii_[i];
+      const scalar_t radius = contact_sphere_radiuses_[i];
       if(radius == 0.0) continue;
 
       const auto contact = contacts.find(i);

@@ -38,12 +38,12 @@ namespace legged_state_estimator
       settings.contact_frames, verbose);
 
     // One radius for each contact frame, 0.0 for point or surface contacts
-    loadData::loadStdVector(filename, fieldName + ".contactSphereRadii", 
-      settings.contact_sphere_radii, verbose);
-    if(settings.contact_sphere_radii.size() != settings.contact_frames.size())
+    loadData::loadStdVector(filename, fieldName + ".contactSphereRadiuses", 
+      settings.contact_sphere_radiuses, verbose);
+    if(settings.contact_sphere_radiuses.size() != settings.contact_frames.size())
     {
-      throw std::invalid_argument("[LeggedStateEstimator] contactSphereRadii size is "
-        + std::to_string(settings.contact_sphere_radii.size()) + ", but should be "
+      throw std::invalid_argument("[LeggedStateEstimator] contactSphereRadiuses size is "
+        + std::to_string(settings.contact_sphere_radiuses.size()) + ", but should be "
         + std::to_string(settings.contact_frames.size()));
     }
 

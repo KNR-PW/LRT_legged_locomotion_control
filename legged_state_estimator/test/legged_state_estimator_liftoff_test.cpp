@@ -47,7 +47,7 @@ namespace
     settings.base_frame = "base_link";
     settings.imu_frame = "imu_link";
     settings.contact_frames = {"left_foot", "right_foot"};
-    settings.contact_sphere_radii = {0.0, 0.0};
+    settings.contact_sphere_radiuses = {0.0, 0.0};
     settings.liftoff_velocity_threshold = threshold;
     settings.liftoff_samples = samples;
     settings.liftoff_noise_velocity = noiseVelocity;
@@ -199,7 +199,7 @@ TEST(LeggedStateEstimatorLiftoffTest, loader)
     const std::string path = (std::filesystem::temp_directory_path() / "legged_state_estimator_liftoff_test.info").string();
     std::ofstream file(path);
     file << "legged_state_estimator\n{\n  contactFrames\n  {\n    [0] left_foot\n    [1] right_foot\n  }\n"
-         << "  contactSphereRadii\n  {\n    [0] 0.0\n    [1] 0.0\n  }\n" << liftoff << "}\n";
+         << "  contactSphereRadiuses\n  {\n    [0] 0.0\n    [1] 0.0\n  }\n" << liftoff << "}\n";
     file.close();
     return loadLeggedStateEstimatorSettings(path, "legged_state_estimator", false);
   };

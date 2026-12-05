@@ -29,7 +29,7 @@ TEST(ModelSettingsTest, loader)
   EXPECT_TRUE(settings.imu_frame == "imu_link");
   EXPECT_TRUE(settings.use_contact_estimator == true);
   EXPECT_TRUE(settings.contact_frames == true_contact_frames);
-  EXPECT_TRUE(settings.contact_sphere_radii == std::vector<scalar_t>({0.01, 0.02, 0.03, 0.0}));
+  EXPECT_TRUE(settings.contact_sphere_radiuses == std::vector<scalar_t>({0.01, 0.02, 0.03, 0.0}));
   EXPECT_NEAR(settings.liftoff_velocity_threshold, 0.1, eps);
   EXPECT_EQ(settings.liftoff_samples, 3);
   EXPECT_NEAR(settings.liftoff_noise_velocity, 0.01, eps);

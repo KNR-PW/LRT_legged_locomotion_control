@@ -12,9 +12,9 @@ legged_state_estimator
     [3] LRF_link
   }
 
-  ; Radii of spherical end effectors [m] (frames are in sphere centers), rolling of feet is compensated.
+  ; Radiuses of spherical end effectors [m] (frames are in sphere centers), rolling of feet is compensated.
   ; 0.0: point or surface (6 DoF) contact. Same order as contactFrames
-  contactSphereRadii
+  contactSphereRadiuses
   {
     [0] 0.035
     [1] 0.035

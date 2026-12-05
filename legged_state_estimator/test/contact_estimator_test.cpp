@@ -150,7 +150,7 @@ TEST(ContactEstimatorTest, stateEstimatorWithContactFramesNotInUrdfOrder)
   estimatorSettings.base_frame = "base_link";
   estimatorSettings.imu_frame = "imu_link";
   estimatorSettings.contact_frames = {"second_foot", "first_foot"};
-  estimatorSettings.contact_sphere_radii = {0.0, 0.0};
+  estimatorSettings.contact_sphere_radiuses = {0.0, 0.0};
   estimatorSettings.use_contact_estimator = true;
   estimatorSettings.contact_estimator_settings = settings(2);
   estimatorSettings.contact_position_noise = 0.01;

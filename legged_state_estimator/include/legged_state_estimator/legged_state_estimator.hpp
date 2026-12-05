@@ -422,7 +422,7 @@ namespace legged_state_estimator
     // Rolling of spherical end effectors: radius, displacement of the sphere center since touchdown
     // (world frame), rotation of the end effector relative to the IMU at the previous correction,
     // contact state at the previous correction
-    std::vector<ocs2::scalar_t> contact_sphere_radii_;
+    std::vector<ocs2::scalar_t> contact_sphere_radiuses_;
 
     /// Contact states from updateContacts() or the contact estimator, given to the filter by setContactInputs()
     void setContactInputs(const std::vector<std::pair<int, bool>>& contacts);

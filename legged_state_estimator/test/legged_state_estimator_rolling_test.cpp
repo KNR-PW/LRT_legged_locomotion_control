@@ -48,7 +48,7 @@ namespace
     settings.base_frame = "base_link";
     settings.imu_frame = "imu_link";
     settings.contact_frames = {"left_foot", "right_foot"};
-    settings.contact_sphere_radii = {radius, radius};
+    settings.contact_sphere_radiuses = {radius, radius};
     settings.contact_position_noise = 0.001;
     settings.contact_rotation_noise = 0.01;
     settings.sampling_time = IMU_PERIOD;
@@ -136,38 +136,38 @@ TEST(LeggedStateEstimatorRollingTest, rollingIsCompensatedAboutBothHorizontalAxe
   }
 }
 
-TEST(LeggedStateEstimatorRollingTest, wrongRadii)
+TEST(LeggedStateEstimatorRollingTest, wrongRadiuses)
 {
   const std::string urdf = writeUrdf("0 1 0");
-  auto negative = settings(0.0); negative.contact_sphere_radii = {0.03, -0.01};
+  auto negative = settings(0.0); negative.contact_sphere_radiuses = {0.03, -0.01};
   EXPECT_THROW(LeggedStateEstimator(urdf, negative), std::invalid_argument);
-  auto notFinite = settings(0.0); notFinite.contact_sphere_radii = {0.03, std::numeric_limits<scalar_t>::quiet_NaN()};
+  auto notFinite = settings(0.0); notFinite.contact_sphere_radiuses = {0.03, std::numeric_limits<scalar_t>::quiet_NaN()};
   EXPECT_THROW(LeggedStateEstimator(urdf, notFinite), std::invalid_argument);
-  auto wrongSize = settings(0.0); wrongSize.contact_sphere_radii = {0.03};
+  auto wrongSize = settings(0.0); wrongSize.contact_sphere_radiuses = {0.03};
   EXPECT_THROW(LeggedStateEstimator(urdf, wrongSize), std::invalid_argument);
-  // Radii are required, 0.0 for point contacts
-  auto empty = settings(0.0); empty.contact_sphere_radii.clear();
+  // Radiuses are required, 0.0 for point contacts
+  auto empty = settings(0.0); empty.contact_sphere_radiuses.clear();
   EXPECT_THROW(LeggedStateEstimator(urdf, empty), std::invalid_argument);
 }
 
-TEST(LeggedStateEstimatorRollingTest, radiiLoader)
+TEST(LeggedStateEstimatorRollingTest, radiusesLoader)
 {
-  const auto load = [](const std::string& radii)
+  const auto load = [](const std::string& radiuses)
   {
     const std::string path = (std::filesystem::temp_directory_path() / "legged_state_estimator_rolling_test.info").string();
     std::ofstream file(path);
     file << "legged_state_estimator\n{\n  contactFrames\n  {\n    [0] left_foot\n    [1] right_foot\n  }\n"
-         << "  liftoffVelocityThreshold 0.0\n  liftoffSamples 1\n  liftoffNoiseVelocity 0.0\n" << radii << "}\n";
+         << "  liftoffVelocityThreshold 0.0\n  liftoffSamples 1\n  liftoffNoiseVelocity 0.0\n" << radiuses << "}\n";
     file.close();
     return loadLeggedStateEstimatorSettings(path, "legged_state_estimator", false);
   };
 
   EXPECT_THROW(load(""), std::invalid_argument);
-  const auto loaded = load("  contactSphereRadii\n  {\n    [0] 0.035\n    [1] 0.0\n  }\n");
-  ASSERT_EQ(loaded.contact_sphere_radii.size(), 2);
-  EXPECT_EQ(loaded.contact_sphere_radii[0], 0.035);
-  EXPECT_EQ(loaded.contact_sphere_radii[1], 0.0);
-  EXPECT_THROW(load("  contactSphereRadii\n  {\n    [0] 0.035\n  }\n"), std::invalid_argument);
+  const auto loaded = load("  contactSphereRadiuses\n  {\n    [0] 0.035\n    [1] 0.0\n  }\n");
+  ASSERT_EQ(loaded.contact_sphere_radiuses.size(), 2);
+  EXPECT_EQ(loaded.contact_sphere_radiuses[0], 0.035);
+  EXPECT_EQ(loaded.contact_sphere_radiuses[1], 0.0);
+  EXPECT_THROW(load("  contactSphereRadiuses\n  {\n    [0] 0.035\n  }\n"), std::invalid_argument);
 }
 
 TEST(LeggedStateEstimatorRollingTest, contactStatesAndPositions)

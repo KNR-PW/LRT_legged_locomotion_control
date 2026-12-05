@@ -74,12 +74,12 @@ namespace legged_state_estimator
       std::vector<std::string> contact_frames;
 
       ///
-      /// @brief Radii of spherical end effectors [m], in order of contact_frames. Contact frame has to be
+      /// @brief Radiuses of spherical end effectors [m], in order of contact_frames. Contact frame has to be
       /// in the center of the sphere. In contact the sphere rolls without slipping, so its center moves
       /// (rotation x radius * ground normal), the estimator compensates it. 0.0: point or surface (6 DoF)
       /// contact, the contact frame does not move in contact. One radius for each contact frame (required).
       ///
-      std::vector<ocs2::scalar_t> contact_sphere_radii;
+      std::vector<ocs2::scalar_t> contact_sphere_radiuses;
 
       ///
       /// @brief Liftoff anticipation: contact of an end effector ends when its velocity along the ground
