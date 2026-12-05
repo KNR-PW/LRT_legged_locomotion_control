@@ -25,7 +25,8 @@ using namespace legged_whole_body_control::test;
 
 namespace
 {
-  WbcBase::Settings createSettings(bool useTorqueRateLimits, scalar_t maximumTorqueRate)
+  WbcBase::Settings createSettings(bool useTorqueRateLimits, scalar_t maximumTorqueRate,
+    scalar_t relaxedMaximumTorqueRate = -1.0)
   {
     WbcBase::Settings settings;
     settings.worldLinkName = "world";
@@ -45,6 +46,9 @@ namespace
     settings.useTorqueRegularizationTask = true;
     settings.useTorqueRateLimitsTask = useTorqueRateLimits;
     settings.torqueRateLimitsSettings.maximumTorqueRate = maximumTorqueRate;
+    // Default: twice the maximum torque rate
+    settings.torqueRateLimitsSettings.relaxedMaximumTorqueRate =
+      relaxedMaximumTorqueRate < 0.0 ? 2.0 * maximumTorqueRate : relaxedMaximumTorqueRate;
 
     auto& base = settings.baseSettings;
     base.linearFeedForwardGain = base.angularFeedForwardGain = vector3_t::Ones();
@@ -238,7 +242,8 @@ TEST_F(TorqueRateLimitsTest, solvedWithoutLimitsWhenInfeasible)
 {
   // Friction cone: joint torques determine the contact force, torques far from the needed ones give
   // a tangential force outside the cone
-  auto settings = createSettings(true, 2500.0);  // 5 Nm per 2 ms
+  // Relaxed rate equal to the maximum rate: second try fails too, problem is solved without limits
+  auto settings = createSettings(true, 2500.0, 2500.0);  // 5 Nm per 2 ms
   settings.useFrictionConeTask = true;
   auto unlimitedSettings = settings;
   unlimitedSettings.useTorqueRateLimitsTask = false;
@@ -274,7 +279,8 @@ TEST_F(TorqueRateLimitsTest, solvedWithoutLimitsWhenInfeasible)
 
   // Solved without torque rate limits (same result as without them), reason of the relaxation is given
   ASSERT_TRUE(solve(limited, 0.004)) << limited.getFailureReason();
-  EXPECT_FALSE(limited.getTorqueRateLimitsRelaxationReason().empty());
+  EXPECT_EQ(limited.getTorqueRateLimitsRelaxationReason().rfind("solved without torque rate limits", 0), 0u)
+    << limited.getTorqueRateLimitsRelaxationReason();
   EXPECT_TRUE(limited.getFailureReason().empty());
   ASSERT_TRUE(solve(unlimited, 0.004));
   EXPECT_LT((limited.getJointTorque() - unlimited.getJointTorque()).norm(), 1e-6);
@@ -283,6 +289,48 @@ TEST_F(TorqueRateLimitsTest, solvedWithoutLimitsWhenInfeasible)
   // Next problem is within the limits again
   ASSERT_TRUE(solve(limited, 0.006));
   EXPECT_TRUE(limited.getTorqueRateLimitsRelaxationReason().empty());
+}
+
+TEST_F(TorqueRateLimitsTest, relaxedRateBeforeDroppingLimits)
+{
+  // As solvedWithoutLimitsWhenInfeasible, relaxed rate twice bigger (10 Nm per solution)
+  const scalar_t rate = 2500.0;
+  auto settings = createSettings(true, rate, 2.0 * rate);
+  settings.useFrictionConeTask = true;
+  auto unlimitedSettings = settings;
+  unlimitedSettings.useTorqueRateLimitsTask = false;
+
+  WeightedWbc::Weights weights;
+  WeightedWbcAccess limited(interface_, info_, settings, weights);
+  WeightedWbc unlimited(interface_, info_, unlimitedSettings, weights);
+
+  contact_flags_t contactFlags;
+  contactFlags[0] = true;
+  const auto solve = [&](WbcBase& wbc, scalar_t time)
+  {
+    vector_t input = vector_t::Zero(info_.inputDim);
+    access_helper_functions::getContactForces(input, 0, info_) = vector3_t(0.0, 0.0, 40.0);
+    wbc.updateMeasured(time, state_, input);
+    wbc.updateDesired(time, state_, input);
+    wbc.updateContactFlags(time, contactFlags);
+    wbc.updateTerrainNormals(time, {vector3_t::UnitZ()});
+    return wbc.calculate(time);
+  };
+
+  ASSERT_TRUE(solve(limited, 0.0));
+  ASSERT_TRUE(solve(unlimited, 0.002));
+  vector_t previousTorques = unlimited.getJointTorque();
+  previousTorques(0) += 30.0;
+  limited.setSolution(0.002, previousTorques);
+
+  // Not solved with 5 Nm per solution, solved with 10 Nm: limits are not dropped, the jump stays limited
+  // (without limits the hip roll torque would change by about 30 Nm)
+  ASSERT_TRUE(solve(limited, 0.004)) << limited.getFailureReason();
+  const std::string& reason = limited.getTorqueRateLimitsRelaxationReason();
+  EXPECT_EQ(reason.rfind("solved with relaxed maximum torque rate", 0), 0u) << reason;
+  EXPECT_LE((limited.getJointTorque() - previousTorques).cwiseAbs().maxCoeff(), 2.0 * rate * 0.002 + 1e-4);
+  ASSERT_TRUE(solve(unlimited, 0.004));
+  EXPECT_GT((unlimited.getJointTorque() - previousTorques).cwiseAbs().maxCoeff(), 2.0 * rate * 0.002 + 1.0);
 }
 
 TEST_F(TorqueRateLimitsTest, failureReason)
@@ -314,6 +362,10 @@ TEST_F(TorqueRateLimitsTest, wrongSettings)
   EXPECT_THROW(WbcBaseAccess(interface_, info_, createSettings(true, -1.0)), std::invalid_argument);
   EXPECT_THROW(WbcBaseAccess(interface_, info_, createSettings(true, std::numeric_limits<scalar_t>::quiet_NaN())),
     std::invalid_argument);
+  EXPECT_THROW(WbcBaseAccess(interface_, info_, createSettings(true, 5000.0, 4000.0)), std::invalid_argument);
+  EXPECT_THROW(WbcBaseAccess(interface_, info_, createSettings(true, 5000.0, std::numeric_limits<scalar_t>::infinity())),
+    std::invalid_argument);
+  EXPECT_NO_THROW(WbcBaseAccess(interface_, info_, createSettings(true, 5000.0, 5000.0)));
   EXPECT_NO_THROW(WbcBaseAccess(interface_, info_, createSettings(false, 0.0)));
 }
 
@@ -332,9 +384,17 @@ TEST(TorqueRateLimitsSettingsTest, loader)
     return loadWbcBaseSettings(path, "wbc_base_settings", false);
   };
 
-  const auto loaded = load("  useTorqueRateLimitsTask true\n  torqueRateLimitsSettings\n  {\n    maximumTorqueRate 5000.0\n  }\n");
+  const auto loaded = load("  useTorqueRateLimitsTask true\n  torqueRateLimitsSettings\n  {\n    maximumTorqueRate 5000.0\n"
+    "    relaxedMaximumTorqueRate 10000.0\n  }\n");
   EXPECT_TRUE(loaded.useTorqueRateLimitsTask);
   EXPECT_DOUBLE_EQ(loaded.torqueRateLimitsSettings.maximumTorqueRate, 5000.0);
+  EXPECT_DOUBLE_EQ(loaded.torqueRateLimitsSettings.relaxedMaximumTorqueRate, 10000.0);
+
+  // Relaxed rate is required when the task is used and not smaller than the maximum rate
+  EXPECT_THROW(load("  useTorqueRateLimitsTask true\n  torqueRateLimitsSettings\n  {\n    maximumTorqueRate 5000.0\n  }\n"),
+    std::invalid_argument);
+  EXPECT_THROW(load("  useTorqueRateLimitsTask true\n  torqueRateLimitsSettings\n  {\n    maximumTorqueRate 5000.0\n"
+    "    relaxedMaximumTorqueRate 4000.0\n  }\n"), std::invalid_argument);
 
   // Disabled by default, rate is required only when the task is used
   EXPECT_FALSE(load("").useTorqueRateLimitsTask);

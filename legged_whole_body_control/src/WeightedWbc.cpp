@@ -111,20 +111,37 @@ namespace legged_whole_body_control
       failureReason);
 
     // Hard torque rate limits can make the problem infeasible (e.g. after a contact switch) or lead to
-    // false infeasibility detections of the solver: problem is solved again without them, otherwise
-    // the previous command would be kept and the problem stays infeasible
+    // false infeasibility detections of the solver. Otherwise the previous command would be kept and the
+    // problem would stay infeasible, so it is solved again: first with the relaxed maximum torque rate
+    // (torque jump stays limited), then without torque rate limits
     if(!solved && torqueRateLimitsActive)
     {
+      const Task relaxedTorqueRateLimits = formulateTorqueRateLimitsTask(time,
+        settings_.torqueRateLimitsSettings.relaxedMaximumTorqueRate);
+
       std::string relaxedFailureReason;
-      solved = solveQp(H, g, formulateConstraints(nullptr), relaxedFailureReason);
+      solved = solveQp(H, g, formulateConstraints(&relaxedTorqueRateLimits), relaxedFailureReason);
 
       if(solved)
       {
-        torqueRateLimitsRelaxationReason_ = failureReason;
+        torqueRateLimitsRelaxationReason_ = "solved with relaxed maximum torque rate, with maximum torque rate: "
+          + failureReason;
       }
       else
       {
-        failureReason += "; without torque rate limits: " + relaxedFailureReason;
+        std::string unlimitedFailureReason;
+        solved = solveQp(H, g, formulateConstraints(nullptr), unlimitedFailureReason);
+
+        if(solved)
+        {
+          torqueRateLimitsRelaxationReason_ = "solved without torque rate limits, with maximum torque rate: "
+            + failureReason + "; with relaxed maximum torque rate: " + relaxedFailureReason;
+        }
+        else
+        {
+          failureReason += "; with relaxed maximum torque rate: " + relaxedFailureReason
+            + "; without torque rate limits: " + unlimitedFailureReason;
+        }
       }
     }
 

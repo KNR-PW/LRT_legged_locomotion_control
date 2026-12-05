@@ -217,6 +217,7 @@ wbc_base_settings
   torqueRateLimitsSettings
   {
     maximumTorqueRate 1234.0
+    relaxedMaximumTorqueRate 4321.0
   }
 
   frictionConeSettings

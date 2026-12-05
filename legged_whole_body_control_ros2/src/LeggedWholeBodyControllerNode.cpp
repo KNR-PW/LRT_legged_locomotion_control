@@ -548,7 +548,7 @@ namespace legged_whole_body_control_ros2
       if(!wbcPtr_->getTorqueRateLimitsRelaxationReason().empty())
       {
         RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
-          "WBC problem solved without torque rate limits (with them: %s)",
+          "WBC torque rate limits relaxed: %s",
           wbcPtr_->getTorqueRateLimitsRelaxationReason().c_str());
       }
 

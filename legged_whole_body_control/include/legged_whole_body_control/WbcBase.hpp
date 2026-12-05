@@ -73,6 +73,11 @@ namespace legged_whole_body_control
         // solution is maximumTorqueRate * max(1 / desiredFrequency, time since the last solution):
         // one WBC period between solutions, bigger after unsolved problems (previous command kept)
         ocs2::scalar_t maximumTorqueRate = 0.0;
+
+        // Rate of the second try [Nm/s], not smaller than maximumTorqueRate: a problem that is not solved
+        // with maximumTorqueRate (e.g. infeasible after a contact switch) is solved again with this rate,
+        // and only then without torque rate limits, so the torque jump stays limited
+        ocs2::scalar_t relaxedMaximumTorqueRate = 0.0;
       };
     
       struct Settings
@@ -154,8 +159,8 @@ namespace legged_whole_body_control
       const std::string& getFailureReason() const;
 
       /**
-       * Why the last problem solved by calculate() was solved without torque rate limits (problem with them
-       * was not solved), empty when torque rate limits were satisfied or not used
+       * Why the last problem solved by calculate() was solved with relaxed torque rate limits or without them
+       * (problem with maximumTorqueRate was not solved), empty when torque rate limits were satisfied or not used
        */
       const std::string& getTorqueRateLimitsRelaxationReason() const;
 
@@ -180,6 +185,9 @@ namespace legged_whole_body_control
      * before the first solution and when the last solution is older than 10 WBC periods (or newer than time)
      */
     Task formulateTorqueRateLimitsTask(ocs2::scalar_t time) const;
+
+    // Torque rate limits with the given maximum torque rate [Nm/s]
+    Task formulateTorqueRateLimitsTask(ocs2::scalar_t time, ocs2::scalar_t maximumTorqueRate) const;
 
     size_t numberOfDecisionVariables_;
     

@@ -163,6 +163,12 @@ namespace legged_whole_body_control
       {
         throw std::invalid_argument("[WbcBase]: Maximum torque rate must be finite and positive!");
       }
+      const scalar_t relaxedRate = settings_.torqueRateLimitsSettings.relaxedMaximumTorqueRate;
+      if(!std::isfinite(relaxedRate) || relaxedRate < rate)
+      {
+        throw std::invalid_argument("[WbcBase]: Relaxed maximum torque rate must be finite and not smaller "
+          "than maximum torque rate!");
+      }
     }
 
     torqueLimitsTask_ = formulateTorqueLimitsTask();
@@ -844,6 +850,14 @@ namespace legged_whole_body_control
   /******************************************************************************************************/
   Task WbcBase::formulateTorqueRateLimitsTask(scalar_t time) const
   {
+    return formulateTorqueRateLimitsTask(time, settings_.torqueRateLimitsSettings.maximumTorqueRate);
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  Task WbcBase::formulateTorqueRateLimitsTask(scalar_t time, scalar_t maximumTorqueRate) const
+  {
     // Nothing to limit before the first solution and when it is outdated (e.g. after reactivation)
     const scalar_t period = 1.0 / settings_.desiredFrequency;
     constexpr scalar_t maximumSolutionAgePeriods = 10.0;
@@ -858,8 +872,7 @@ namespace legged_whole_body_control
     // (with the change of one period only, it stayed infeasible until the deactivation of WBC).
     // tau <= tau_prev + max_change, -tau <= -(tau_prev - max_change). Previous solution satisfies the
     // torque limits, so both constraints together are always feasible
-    const scalar_t maximumChange = settings_.torqueRateLimitsSettings.maximumTorqueRate
-      * std::max(period, time - solutionTime_);
+    const scalar_t maximumChange = maximumTorqueRate * std::max(period, time - solutionTime_);
     const size_t startIndex = info_.generalizedCoordinatesNum + 3 * info_.numThreeDofContacts + 6 * info_.numSixDofContacts;
     const vector_t previousTorques = currentResult_.tail(info_.actuatedDofNum);
 
@@ -981,6 +994,19 @@ namespace legged_whole_body_control
       if(!std::isfinite(rate) || !(rate > 0.0))
       {
         throw std::invalid_argument("[WbcBase]: Maximum torque rate must be finite and positive!");
+      }
+
+      const std::string relaxedRateName = fieldName + ".torqueRateLimitsSettings.relaxedMaximumTorqueRate";
+      if(!pt.get_child_optional(relaxedRateName))
+      {
+        throw std::invalid_argument("[WbcBase]: torqueRateLimitsSettings.relaxedMaximumTorqueRate must be set!");
+      }
+      loadData::loadPtreeValue(pt, settings.torqueRateLimitsSettings.relaxedMaximumTorqueRate, relaxedRateName, verbose);
+      const scalar_t relaxedRate = settings.torqueRateLimitsSettings.relaxedMaximumTorqueRate;
+      if(!std::isfinite(relaxedRate) || relaxedRate < rate)
+      {
+        throw std::invalid_argument("[WbcBase]: Relaxed maximum torque rate must be finite and not smaller "
+          "than maximum torque rate!");
       }
     }
 

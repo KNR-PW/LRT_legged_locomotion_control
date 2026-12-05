@@ -190,11 +190,15 @@ wbc_base_settings
 
   ; Hard limit of joint torque changes since the last WBC solution [Nm/s], 5000: 10 Nm per 2 ms (500 Hz).
   ; After unsolved problems (previous command kept) the allowed change grows with the time since the last
-  ; solution. Problem that is not solved with the limit is solved again without it (warning in the log). Removes torque jumps at contact switches (up to 44 Nm per 2 ms in bag_171420, median 0.5),
-  ; contact forces are built up a few ms later
+  ; solution. Removes torque jumps at contact switches (up to 44 Nm per 2 ms in bag_171420, median 0.5),
+  ; contact forces are built up a few ms later.
+  ; Problem that is not solved with maximumTorqueRate is solved again with relaxedMaximumTorqueRate (required,
+  ; not smaller), then without the limit (warning in the log). Without the relaxed rate the second solve gave
+  ; jumps of 13-57 Nm per 2 ms (bag_183917). 7500: 15 Nm per 2 ms
   torqueRateLimitsSettings
   {
     maximumTorqueRate 1000.0
+    relaxedMaximumTorqueRate 7500.0
   }
 
   desiredFrequency 500.0

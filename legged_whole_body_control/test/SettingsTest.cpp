@@ -40,6 +40,7 @@ TEST(WbcBaseSettingsTest, loader)
   EXPECT_TRUE(settings.useTorqueRegularizationTask == true);
   EXPECT_TRUE(settings.useTorqueRateLimitsTask == true);
   EXPECT_NEAR(settings.torqueRateLimitsSettings.maximumTorqueRate, 1234.0, eps);
+  EXPECT_NEAR(settings.torqueRateLimitsSettings.relaxedMaximumTorqueRate, 4321.0, eps);
 
   const vector3_t trueBaseLinearFeedForward     = vector3_t{0.1, 0.2, 0.3};
   const vector3_t trueBaseLinearProportional    = vector3_t{0.4, 0.5, 0.6};
