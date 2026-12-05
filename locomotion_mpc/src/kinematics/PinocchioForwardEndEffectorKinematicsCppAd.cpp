@@ -298,12 +298,12 @@ namespace legged_locomotion_mpc
 
     pinocchio::forwardKinematics(model, data, q, v);
 
-    ad_vector_t velocities(3 * info_.numSixDofContacts);
-    for (size_t i = info_.numThreeDofContacts; i < numEndEffectors_; i++) 
+    // All end effectors: 6 DoF contacts and rolling of spherical 3 DoF contacts
+    ad_vector_t velocities(3 * numEndEffectors_);
+    for (size_t i = 0; i < numEndEffectors_; i++) 
     {
       const size_t frameId = info_.endEffectorFrameIndices[i];
-      const size_t index = 3 * (i - info_.numThreeDofContacts);
-      velocities.segment<3>(index) = pinocchio::getFrameVelocity(model, data, frameId, rf).angular();
+      velocities.segment<3>(3 * i) = pinocchio::getFrameVelocity(model, data, frameId, rf).angular();
     }
     return velocities;
   }
@@ -318,7 +318,7 @@ namespace legged_locomotion_mpc
     const vector_t velocityValues = angularVelocityCppAdInterfacePtr_->getFunctionValue(stateInput);
     
     std::vector<vector3_t> velocities;
-    for (size_t i = 0; i < info_.numSixDofContacts; i++) 
+    for (size_t i = 0; i < numEndEffectors_; i++) 
     {
       velocities.emplace_back(velocityValues.segment<3>(3 * i));
     }
@@ -336,7 +336,7 @@ namespace legged_locomotion_mpc
     const matrix_t velocityJacobian = angularVelocityCppAdInterfacePtr_->getJacobian(stateInput);
     
     std::vector<VectorFunctionLinearApproximation> velocities;
-    for (size_t i = 0; i < info_.numSixDofContacts; i++) 
+    for (size_t i = 0; i < numEndEffectors_; i++) 
     {
       VectorFunctionLinearApproximation vel;
       vel.f = velocityValues.segment<3>(3 * i);

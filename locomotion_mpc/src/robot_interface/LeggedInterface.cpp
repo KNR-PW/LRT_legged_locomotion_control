@@ -431,7 +431,7 @@ namespace legged_locomotion_mpc
         "end_effector_weights", verbose);
 
       auto trajectoryTrackingCost = std::make_unique<TrajectoryTrackingCost>(
-        floatingBaseModelInfo_, baseWeights, jointWeights,
+        *referenceManagerPtr_, floatingBaseModelInfo_, baseWeights, jointWeights,
         endEffectorWeights, modelFolderCppAd, recompileLibrariesCppAd, verbose);
       
       optimalProblem_.costPtr->add("TrajectoryTrackingCost", std::move(trajectoryTrackingCost));
@@ -449,9 +449,11 @@ namespace legged_locomotion_mpc
       optimalProblem_.costPtr->add("JointTorqueCost", std::move(jointTorqueCost));
     }
 
-    // Position error feedback of the normal velocity constraint (swing planner setting)
-    const scalar_t normalPositionErrorGain = loadSwingPlannerStaticSettings(modelFile,
-      "swing_planner_static_settings", false).errorGain;
+    // Swing planner settings: position error feedback of the normal velocity constraint and heights of
+    // end effector frames above terrain (radiuses of spherical 3 DoF end effectors, frames in the centers)
+    const auto swingStaticSettings = loadSwingPlannerStaticSettings(modelFile,
+      "swing_planner_static_settings", false);
+    const scalar_t normalPositionErrorGain = swingStaticSettings.errorGain;
 
     // Setup all constraints for each end effector
     for(size_t i = 0; i < endEffectorNum; ++i)
@@ -471,8 +473,9 @@ namespace legged_locomotion_mpc
     {
       if(interfaceSettings_.useZero3DofVelocityConstraint)
       {
+        // Rolling sphere: frame in the sphere center is at its radius above terrain
         auto zero3DofVelocityConstraint = std::make_unique<Zero3DofVelocityConstraint>(
-          *referenceManagerPtr_, i);
+          *referenceManagerPtr_, i, swingStaticSettings.endEffectorHeightsAboveTerrain[i]);
 
         const std::string name = "Zero3DofVelocityConstraint_" + std::to_string(i);
         optimalProblem_.equalityConstraintPtr->add(name, 

@@ -27,6 +27,16 @@
 
 namespace legged_locomotion_mpc
 {
+  /**
+   * Zero velocity of the point of a 3 DoF end effector in contact with the terrain. Spherical end effector
+   * (frame in the sphere center) rolls without slipping: the point touching the terrain p - r * n does not
+   * move, the frame does. Velocity of this point (a point of the sphere at -r * n from the frame):
+   * v_c = v + w x (-r * n) = v + r * (n x w)
+   * v, w: linear and angular velocity of the end effector frame in the world frame, n: terrain normal of
+   * the reference (depends only on time). Partial derivatives:
+   * d v_c / d x = d v / d x + r * [n]x * d w / d x, the same for the input.
+   * Radius 0.0: point contact, frame velocity is zero.
+   */
   class Zero3DofVelocityConstraint final: public ocs2::StateInputConstraint {
     public:
 
@@ -34,9 +44,11 @@ namespace legged_locomotion_mpc
        * Constructor
        * @param [in] referenceManager: Legged model ReferenceManager
        * @param [in] endEffectorIndex: The 3 DoF end effector index.
+       * @param [in] contactSphereRadius: Radius of the spherical end effector [m] (frame in the sphere
+       * center), finite, not negative. 0.0: point contact
        */
       Zero3DofVelocityConstraint(const LeggedReferenceManager& referenceManager,
-        size_t endEffectorIndex);
+        size_t endEffectorIndex, ocs2::scalar_t contactSphereRadius);
 
       ~Zero3DofVelocityConstraint() override = default;
 
@@ -59,6 +71,7 @@ namespace legged_locomotion_mpc
 
       const LeggedReferenceManager& referenceManager_;
       const size_t endEffectorIndex_;
+      const ocs2::scalar_t contactSphereRadius_;
     };
 
 } // namespace legged_locomotion_mpc

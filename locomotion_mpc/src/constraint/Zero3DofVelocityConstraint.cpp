@@ -20,6 +20,11 @@
 #include <legged_locomotion_mpc/constraint/Zero3DofVelocityConstraint.hpp>
 #include <legged_locomotion_mpc/precomputation/LeggedPrecomputation.hpp>
 
+#include <cmath>
+#include <stdexcept>
+
+#include <ocs2_robotic_tools/common/SkewSymmetricMatrix.h>
+
 namespace legged_locomotion_mpc
 {
   using namespace ocs2;
@@ -29,10 +34,17 @@ namespace legged_locomotion_mpc
   /******************************************************************************************************/
   Zero3DofVelocityConstraint::Zero3DofVelocityConstraint(
     const LeggedReferenceManager& referenceManager,
-    size_t endEffectorIndex): 
+    size_t endEffectorIndex, scalar_t contactSphereRadius): 
       StateInputConstraint(ConstraintOrder::Linear),
       referenceManager_(referenceManager),
-      endEffectorIndex_(endEffectorIndex) {}
+      endEffectorIndex_(endEffectorIndex),
+      contactSphereRadius_(contactSphereRadius)
+  {
+    if(!std::isfinite(contactSphereRadius_) || contactSphereRadius_ < 0.0)
+    {
+      throw std::invalid_argument("[Zero3DofVelocityConstraint]: Contact sphere radius smaller than 0.0 or not finite!");
+    }
+  }
 
   /******************************************************************************************************/
   /******************************************************************************************************/
@@ -66,7 +78,17 @@ namespace legged_locomotion_mpc
     const PreComputation &preComp) const
   {
     const auto& leggedPrecomputation = cast<LeggedPrecomputation>(preComp);
-    return leggedPrecomputation.getEndEffectorLinearVelocity(endEffectorIndex_);
+    const vector3_t& velocity = leggedPrecomputation.getEndEffectorLinearVelocity(endEffectorIndex_);
+
+    if(contactSphereRadius_ == 0.0)
+    {
+      return velocity;
+    }
+
+    // Velocity of the point touching the terrain: v + r * (n x w)
+    const vector3_t& normal = leggedPrecomputation.getSurfaceNormal(endEffectorIndex_);
+    const vector3_t& angularVelocity = leggedPrecomputation.getEndEffectorAngularVelocity(endEffectorIndex_);
+    return velocity + contactSphereRadius_ * normal.cross(angularVelocity);
   }
 
   /******************************************************************************************************/
@@ -78,7 +100,23 @@ namespace legged_locomotion_mpc
     const PreComputation &preComp) const
   {
     const auto& leggedPrecomputation = cast<LeggedPrecomputation>(preComp);
-    const auto& derivative = leggedPrecomputation.getEndEffectorLinearVelocityDerivatives(endEffectorIndex_);
-    return derivative;
+    VectorFunctionLinearApproximation constraint =
+      leggedPrecomputation.getEndEffectorLinearVelocityDerivatives(endEffectorIndex_);
+
+    if(contactSphereRadius_ == 0.0)
+    {
+      return constraint;
+    }
+
+    // Normal depends only on time: d v_c = d v + r * [n]x * d w
+    const vector3_t& normal = leggedPrecomputation.getSurfaceNormal(endEffectorIndex_);
+    const auto& angularVelocity =
+      leggedPrecomputation.getEndEffectorAngularVelocityDerivatives(endEffectorIndex_);
+    const matrix3_t rollingMatrix = contactSphereRadius_ * skewSymmetricMatrix(normal);
+
+    constraint.f.noalias() += rollingMatrix * angularVelocity.f;
+    constraint.dfdx.noalias() += rollingMatrix * angularVelocity.dfdx;
+    constraint.dfdu.noalias() += rollingMatrix * angularVelocity.dfdu;
+    return constraint;
   }
 } // namespace legged_locomotion_mpc

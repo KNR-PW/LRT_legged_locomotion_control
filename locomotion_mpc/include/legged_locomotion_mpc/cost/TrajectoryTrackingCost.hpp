@@ -58,7 +58,16 @@ namespace legged_locomotion_mpc
           std::vector<vector3_t> torques; // only for 6DoF contacts
         };
       
-        TrajectoryTrackingCost(floating_base_model::FloatingBaseModelInfo info,
+        /**
+         * End effector velocity is tracked only in swing: in contact it is set by the contact constraint
+         * (zero velocity of the point touching the terrain). With a rolling spherical end effector the frame
+         * moves in contact, so a zero reference velocity of the frame would penalize the motion that the
+         * constraint requires (rotation of the leg in stance). Position and force are tracked also in contact
+         * (position in the future stance phases sets the planned footholds).
+         * @param [in] referenceManager: Legged model ReferenceManager (contact flags)
+         */
+        TrajectoryTrackingCost(const LeggedReferenceManager& referenceManager,
+          floating_base_model::FloatingBaseModelInfo info,
           BaseWeights baseWeights, JointWeights jointWeights,
           EndEffectorWeights endEffectorWeights, 
           const std::string& modelFolder = "/tmp/legged_locomotion_mpc",
@@ -86,6 +95,8 @@ namespace legged_locomotion_mpc
         ocs2::ad_vector_t getLog3CppAd(
           const Eigen::Matrix<ocs2::ad_scalar_t, 3, 1>& currentEulerAngles, 
           const Eigen::Matrix<ocs2::ad_scalar_t, 3, 1>& targetEulerAngles);
+
+        const LeggedReferenceManager& referenceManager_;
 
         const floating_base_model::FloatingBaseModelInfo info_;
 

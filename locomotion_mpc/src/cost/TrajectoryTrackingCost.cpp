@@ -42,10 +42,11 @@ namespace legged_locomotion_mpc
     using namespace ocs2;
     using namespace floating_base_model;
 
-    TrajectoryTrackingCost::TrajectoryTrackingCost(FloatingBaseModelInfo info,
-      BaseWeights baseWeights, JointWeights jointWeights,
+    TrajectoryTrackingCost::TrajectoryTrackingCost(const LeggedReferenceManager& referenceManager,
+      FloatingBaseModelInfo info, BaseWeights baseWeights, JointWeights jointWeights,
       EndEffectorWeights endEffectorWeights, const std::string& modelFolder,
       bool recompileLibraries, bool verbose):
+      referenceManager_(referenceManager),
       info_(std::move(info)),
       baseWeights_(std::move(baseWeights)), jointWeights_(std::move(jointWeights)),
       endEffectorWeights_(std::move(endEffectorWeights)) 
@@ -215,6 +216,9 @@ namespace legged_locomotion_mpc
 
       const size_t endEffectorNum = info_.numThreeDofContacts + info_.numSixDofContacts;
 
+      // Velocity of end effectors in contact is not tracked (see constructor)
+      const contact_flags_t contactFlags = referenceManager_.getContactFlags(time);
+
       for(size_t i = 0; i < endEffectorNum; ++i)
       {
         // End effectors current data
@@ -243,8 +247,11 @@ namespace legged_locomotion_mpc
         // Add end effectors weighted squared cost
         cost += endEffectorPositionError.dot(endEffectorWeights_.positions[i].asDiagonal() 
           * endEffectorPositionError);
-        cost += endEffectorVelocityError.dot(endEffectorWeights_.velocities[i].asDiagonal() 
-          * endEffectorVelocityError);
+        if(!contactFlags[i])
+        {
+          cost += endEffectorVelocityError.dot(endEffectorWeights_.velocities[i].asDiagonal() 
+            * endEffectorVelocityError);
+        }
         cost += endEffectorForceError.dot(endEffectorWeights_.forces[i].asDiagonal() 
           * endEffectorForceError);
 
@@ -382,6 +389,9 @@ namespace legged_locomotion_mpc
       const size_t forceIndexOffset = 3 * info_.numThreeDofContacts 
           + 6 * info_.numSixDofContacts;
 
+      // Velocity of end effectors in contact is not tracked (see constructor)
+      const contact_flags_t contactFlags = referenceManager_.getContactFlags(time);
+
       for(size_t i = 0; i < endEffectorNum; ++i)
       {
         // End effectors current data
@@ -434,20 +444,23 @@ namespace legged_locomotion_mpc
           positionDerivativeBlock.transpose() * endEffectorWeights_.positions[i].asDiagonal() 
           * positionDerivativeBlock;
 
-        cost.f += endEffectorVelocityError.dot(weightedEndEffectorVelocityError);
-        cost.dfdx.noalias() += -endEffectorCurrentVelocityDerivative.dfdx.transpose() 
-          * weightedEndEffectorVelocityError;
-        cost.dfdu.bottomRows(info_.actuatedDofNum).noalias() += 
-          -velocityDerivativeBlock.transpose() * weightedEndEffectorVelocityError;
-        cost.dfdxx.noalias() += endEffectorCurrentVelocityDerivative.dfdx.transpose() * 
-          endEffectorWeights_.velocities[i].asDiagonal() * endEffectorCurrentVelocityDerivative.dfdx;
-        cost.dfduu.block(forceIndexOffset, forceIndexOffset, 
-          info_.actuatedDofNum, info_.actuatedDofNum).noalias() += 
+        if(!contactFlags[i])
+        {
+          cost.f += endEffectorVelocityError.dot(weightedEndEffectorVelocityError);
+          cost.dfdx.noalias() += -endEffectorCurrentVelocityDerivative.dfdx.transpose() 
+            * weightedEndEffectorVelocityError;
+          cost.dfdu.bottomRows(info_.actuatedDofNum).noalias() += 
+            -velocityDerivativeBlock.transpose() * weightedEndEffectorVelocityError;
+          cost.dfdxx.noalias() += endEffectorCurrentVelocityDerivative.dfdx.transpose() * 
+            endEffectorWeights_.velocities[i].asDiagonal() * endEffectorCurrentVelocityDerivative.dfdx;
+          cost.dfduu.block(forceIndexOffset, forceIndexOffset, 
+            info_.actuatedDofNum, info_.actuatedDofNum).noalias() += 
+              velocityDerivativeBlock.transpose() 
+              * endEffectorWeights_.velocities[i].asDiagonal() * velocityDerivativeBlock;
+          cost.dfdux.bottomRows(info_.actuatedDofNum).noalias() += 
             velocityDerivativeBlock.transpose() 
-            * endEffectorWeights_.velocities[i].asDiagonal() * velocityDerivativeBlock;
-        cost.dfdux.bottomRows(info_.actuatedDofNum).noalias() += 
-          velocityDerivativeBlock.transpose() 
-            * endEffectorWeights_.velocities[i].asDiagonal() * endEffectorCurrentVelocityDerivative.dfdx;
+              * endEffectorWeights_.velocities[i].asDiagonal() * endEffectorCurrentVelocityDerivative.dfdx;
+        }
 
         cost.f += endEffectorForceError.dot(weightedEndEffectorForceError);
         if(i < info_.numThreeDofContacts)
@@ -528,6 +541,7 @@ namespace legged_locomotion_mpc
     }
 
     TrajectoryTrackingCost::TrajectoryTrackingCost(const TrajectoryTrackingCost& rhs):
+      referenceManager_(rhs.referenceManager_),
       info_(rhs.info_),
       baseWeights_(rhs.baseWeights_), jointWeights_(rhs.jointWeights_),
       endEffectorWeights_(rhs.endEffectorWeights_), 

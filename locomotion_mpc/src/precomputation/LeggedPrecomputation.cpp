@@ -211,18 +211,17 @@ namespace legged_locomotion_mpc
     size_t endEffectorIndex) const
   {
     assert(endEffectorIndex < endEffectorNumber_);
-    assert(endEffectorIndex >= modelInfo_.numThreeDofContacts);
-    
-    return endEffectorAngularVelocities_[endEffectorIndex - modelInfo_.numThreeDofContacts];
+
+    // Angular velocities of all end effectors (rolling of 3 DoF, 6 DoF contacts)
+    return endEffectorAngularVelocities_[endEffectorIndex];
   }
 
   const VectorFunctionLinearApproximation& LeggedPrecomputation::getEndEffectorAngularVelocityDerivatives(
     size_t endEffectorIndex) const
   {
     assert(endEffectorIndex < endEffectorNumber_);
-    assert(endEffectorIndex >= modelInfo_.numThreeDofContacts);
 
-    return endEffectorAngularVelocityDerivaties_[endEffectorIndex  - modelInfo_.numThreeDofContacts];
+    return endEffectorAngularVelocityDerivaties_[endEffectorIndex];
   }
 
   const vector3_t& LeggedPrecomputation::getCollisionLinkPosition(
