@@ -519,6 +519,12 @@ over_extension_penalty_settings
   legOverExtensionWeight 0.5
 }
 
+; Load ramps of reference contact forces after touchdown and before liftoff [s], required, 0.0: no ramps
+contact_force_wrench_planner_settings
+{
+  forceRampDuration 0.0
+}
+
 reference_manager_settings
 {
   maximumReferenceSampleInterval 0.01

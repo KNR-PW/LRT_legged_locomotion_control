@@ -137,7 +137,7 @@ joint_torque_limits_soft_constraint_settings
   ; MPC torque limits = URDF effort limits * torqueLimitScale, in (0, 1], required. Margin for the WBC:
   ; in a flying bound (1.67 Hz, swing 0.55, bag_180013) front hip torques were at the 34.9 Nm limit
   ; in the WBC 13-17 % of time. 0.85: 29.7 Nm
-  torqueLimitScale 0.85
+  torqueLimitScale 0.75
 }
 
 self_collison_avoidance_soft_constraint_settings
@@ -369,9 +369,9 @@ end_effector_weights
 
     force
     {
-      (0,0)  0.001
-      (1,0)  0.001
-      (2,0)  0.001
+      (0,0)  0.01
+      (1,0)  0.01
+      (2,0)  0.05
     }
   }
 
@@ -393,9 +393,9 @@ end_effector_weights
 
     force
     {
-      (0,0)  0.001
-      (1,0)  0.001
-      (2,0)  0.001
+      (0,0)  0.01
+      (1,0)  0.01
+      (2,0)  0.05
     }
   }
 
@@ -417,9 +417,9 @@ end_effector_weights
 
     force
     {
-      (0,0)  0.001
-      (1,0)  0.001
-      (2,0)  0.001
+      (0,0)  0.01
+      (1,0)  0.01
+      (2,0)  0.05
     }
   }
 
@@ -441,73 +441,74 @@ end_effector_weights
 
     force
     {
-      (0,0)  0.001
-      (1,0)  0.001
-      (2,0)  0.001
+      (0,0)  0.01
+      (1,0)  0.01
+      (2,0)  0.05
     }
   }
 }
 
+; Knees weighted more: knee torques limit the gait (stance load of the diagonal pair, bag_215413)
 joint_torque_weights
 {
   LFT_joint
   {
-    torqueWeight 0.1
+    torqueWeight 0.05
   }
 
   LFH_joint
   {
-    torqueWeight 0.1
+    torqueWeight 0.05
   }
 
   LFK_joint
   {
-    torqueWeight 0.1
+    torqueWeight 0.075
   }
 
   LRT_joint
   {
-    torqueWeight 0.1
+    torqueWeight 0.05
   }
 
   LRH_joint
   {
-    torqueWeight 0.1
+    torqueWeight 0.05
   }
 
   LRK_joint
   {
-    torqueWeight 0.1
+    torqueWeight 0.075
   }
 
   RFT_joint
   {
-    torqueWeight 0.1
+    torqueWeight 0.05
   }
 
   RFH_joint
   {
-    torqueWeight 0.1
+    torqueWeight 0.05
   }
 
   RFK_joint
   {
-    torqueWeight 0.1
+    torqueWeight 0.075
   }
 
   RRT_joint
   {
-    torqueWeight 0.1
+    torqueWeight 0.05
   }
 
   RRH_joint
   {
-    torqueWeight 0.1
+    torqueWeight 0.05
   }
 
   RRK_joint
   {
-    torqueWeight 0.1
+    torqueWeight 0.075
   }
 }
 
@@ -516,6 +517,15 @@ over_extension_penalty_settings
   nominalLegExtension 0.35
 
   legOverExtensionWeight 0.75
+}
+
+; Reference contact forces (weight compensation): load of a foot is ramped up after touchdown and down before
+; liftoff (half cosine) with this duration [s], total force stays the robot weight. Required, 0.0: load changes at
+; once at contact changes (force steps of about 50 N per foot in a trot). Should fit into the phase with all feet in
+; contact (trot 1.67 Hz: 90 ms with swing ratio 0.35, 30 ms with 0.45)
+contact_force_wrench_planner_settings
+{
+  forceRampDuration 0.05
 }
 
 reference_manager_settings

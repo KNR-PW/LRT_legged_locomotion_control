@@ -133,7 +133,7 @@ TEST(LeggedReferenceManagerTest, getContactFlags)
   JointTrajectoryPlanner jointPlanner(modelInfo, std::move(kinematicsSolver));
 
   PinocchioWeightCompensator compensator(interface, modelInfo);
-  ContactForceWrenchTrajectoryPlanner forcePlanner(compensator);
+  ContactForceWrenchTrajectoryPlanner forcePlanner(compensator, ContactForceWrenchTrajectoryPlanner::Settings());
   
   LeggedReferenceManager::Settings managerSettings;
 
@@ -312,7 +312,7 @@ TEST(LeggedReferenceManagerTest, getTerrainModel)
   JointTrajectoryPlanner jointPlanner(modelInfo, std::move(kinematicsSolver));
 
   PinocchioWeightCompensator compensator(interface, modelInfo);
-  ContactForceWrenchTrajectoryPlanner forcePlanner(compensator);
+  ContactForceWrenchTrajectoryPlanner forcePlanner(compensator, ContactForceWrenchTrajectoryPlanner::Settings());
   
   LeggedReferenceManager::Settings managerSettings;
 
@@ -485,7 +485,7 @@ TEST(LeggedReferenceManagerTest, getEndEffectorTrajectoryPoint)
   JointTrajectoryPlanner jointPlanner(modelInfo, std::move(kinematicsSolver));
 
   PinocchioWeightCompensator compensator(interface, modelInfo);
-  ContactForceWrenchTrajectoryPlanner forcePlanner(compensator);
+  ContactForceWrenchTrajectoryPlanner forcePlanner(compensator, ContactForceWrenchTrajectoryPlanner::Settings());
   
   LeggedReferenceManager::Settings managerSettings;
 
@@ -678,7 +678,7 @@ TEST(LeggedReferenceManagerTest, getEndEffectorConstraintMatrixes)
   JointTrajectoryPlanner jointPlanner(modelInfo, std::move(kinematicsSolver));
 
   PinocchioWeightCompensator compensator(interface, modelInfo);
-  ContactForceWrenchTrajectoryPlanner forcePlanner(compensator);
+  ContactForceWrenchTrajectoryPlanner forcePlanner(compensator, ContactForceWrenchTrajectoryPlanner::Settings());
   
   LeggedReferenceManager::Settings managerSettings;
 

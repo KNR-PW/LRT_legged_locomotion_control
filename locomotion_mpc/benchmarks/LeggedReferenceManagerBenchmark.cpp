@@ -99,7 +99,8 @@ static void LeggedReferenceManager_PRESOLVE(benchmark::State & state)
 
   JointTrajectoryPlanner jointPlanner(modelInfo, std::move(kinematicsSolver));
 
-  ContactForceWrenchTrajectoryPlanner forcePlanner(modelInfo);
+  PinocchioWeightCompensator compensator(interface, modelInfo);
+  ContactForceWrenchTrajectoryPlanner forcePlanner(compensator,ContactForceWrenchTrajectoryPlanner::Settings());
   
   LeggedReferenceManager::Settings managerSettings;
 

@@ -233,11 +233,11 @@ namespace legged_locomotion_mpc
         const vector3_t& endEffectorTargetVelocity =
           leggedPrecomputation.getReferenceEndEffectorLinearVelocity(i);
 
-        // In order to get true contact forces, not interpolated ones (when contact is changed for example)
-        const auto& endEffectorTargetWrench = 
-          leggedPrecomputation.getEndEffectorCompensationContactWrench(i);
-
-        const vector3_t endEffectorTargetForce = endEffectorTargetWrench.block<3, 1>(0, 0);
+        // Target force from the reference: weight compensation with ramps at contact changes
+        // (ContactForceWrenchTrajectoryPlanner), it is zero at touchdown and liftoff, so interpolation
+        // between reference points does not give forces to end effectors in swing
+        const vector3_t endEffectorTargetForce =
+          floating_base_model::access_helper_functions::getContactForces(targetInput, i, info_);
         
         // End effectors error
         const vector3_t endEffectorPositionError = endEffectorTargetPositon - endEffectorCurrentPositon;
@@ -261,7 +261,8 @@ namespace legged_locomotion_mpc
           const auto endEffectorCurrentTorque = floating_base_model::
             access_helper_functions::getContactTorques(input, i, info_);
 
-          const vector3_t endEffectorTargetTorque = endEffectorTargetWrench.block<3, 1>(3, 0);
+          const vector3_t endEffectorTargetTorque =
+            floating_base_model::access_helper_functions::getContactTorques(targetInput, i, info_);
           
           const vector3_t endEffectorTorqueError = endEffectorTargetTorque - endEffectorCurrentTorque;
 
@@ -410,11 +411,11 @@ namespace legged_locomotion_mpc
         const vector3_t& endEffectorTargetVelocity =
           leggedPrecomputation.getReferenceEndEffectorLinearVelocity(i);
 
-        // In order to get true contact forces, not interpolated ones (when contact is changed for example)
-        const auto& endEffectorTargetWrench = 
-          leggedPrecomputation.getEndEffectorCompensationContactWrench(i);
-
-        const vector3_t endEffectorTargetForce = endEffectorTargetWrench.block<3, 1>(0, 0);
+        // Target force from the reference: weight compensation with ramps at contact changes
+        // (ContactForceWrenchTrajectoryPlanner), it is zero at touchdown and liftoff, so interpolation
+        // between reference points does not give forces to end effectors in swing
+        const vector3_t endEffectorTargetForce =
+          floating_base_model::access_helper_functions::getContactForces(targetInput, i, info_);
         
         // End effectors error
         const vector3_t endEffectorPositionError = endEffectorTargetPositon - endEffectorCurrentPositon;
@@ -475,7 +476,8 @@ namespace legged_locomotion_mpc
           const auto endEffectorCurrentTorque = floating_base_model::
             access_helper_functions::getContactTorques(input, i, info_);
 
-          const vector3_t endEffectorTargetTorque = endEffectorTargetWrench.block<3, 1>(3, 0);
+          const vector3_t endEffectorTargetTorque =
+            floating_base_model::access_helper_functions::getContactTorques(targetInput, i, info_);
           
           const vector3_t endEffectorTorqueError = endEffectorTargetTorque - endEffectorCurrentTorque;
 

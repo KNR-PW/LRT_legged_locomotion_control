@@ -98,8 +98,6 @@ namespace legged_locomotion_mpc
       
       ocs2::scalar_t getReferenceEndEffectorTerrainClearance(size_t endEffectorIndex) const;
 
-      const vector6_t& getEndEffectorCompensationContactWrench(size_t endEffectorIndex) const;
-
       /**
        * Get partial derivative w.r.t euler ZYX angles 
        * from rotation matrix and vector multiplication: d(R * v)/de.
@@ -210,12 +208,6 @@ namespace legged_locomotion_mpc
       void updateCollisionKinematicsDerivatives(ocs2::scalar_t time, 
         const ocs2::vector_t& state);
       
-      /**
-       * Updates:
-       * - end effector (3 and 6 DoF) contact forces or wrenches
-       */
-      void updateEndEffectorCompensationContactWrenches(ocs2::scalar_t time,
-        const ocs2::vector_t& state);
 
       const floating_base_model::FloatingBaseModelInfo modelInfo_;
       const size_t endEffectorNumber_;
@@ -256,8 +248,6 @@ namespace legged_locomotion_mpc
 
       ocs2::vector_t torqueApproximation_;
       ocs2::VectorFunctionLinearApproximation torqueApproximationDerivatives_;
-
-      std::vector<vector6_t> endEffectorCompensationContactWrenches_;
   };
 } // namespace legged_locomotion_mpc
 

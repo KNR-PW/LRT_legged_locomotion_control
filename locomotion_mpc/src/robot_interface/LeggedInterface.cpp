@@ -330,7 +330,10 @@ namespace legged_locomotion_mpc
       std::move(inverseKinematicsSolver));
 
     // Setup contact force wrench trajectory planner
-    ContactForceWrenchTrajectoryPlanner contactForceWrenchPlanner(*weightCompensator_);
+    const auto contactForceWrenchPlannerSettings = loadContactForceWrenchPlannerSettings(modelFile,
+      "contact_force_wrench_planner_settings", verbose);
+    ContactForceWrenchTrajectoryPlanner contactForceWrenchPlanner(*weightCompensator_,
+      contactForceWrenchPlannerSettings);
 
     // Load settings for swing trajectory planner
     const auto swingStaticSettings = loadSwingPlannerStaticSettings(modelFile, 

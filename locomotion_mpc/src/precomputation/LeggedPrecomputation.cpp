@@ -67,8 +67,7 @@ namespace legged_locomotion_mpc
     collisionLinkEulerAngleDerivaties_(other.collisionLinkEulerAngleDerivaties_),
     referenceTrajectoryPoint_(other.referenceTrajectoryPoint_),
     torqueApproximation_(other.torqueApproximation_),
-    torqueApproximationDerivatives_(other.torqueApproximationDerivatives_),
-    endEffectorCompensationContactWrenches_(other.endEffectorCompensationContactWrenches_) {}
+    torqueApproximationDerivatives_(other.torqueApproximationDerivatives_) {}
   
   LeggedPrecomputation* LeggedPrecomputation::clone() const
   { 
@@ -153,11 +152,6 @@ namespace legged_locomotion_mpc
       }
     }
 
-    // Cost
-    if(request.contains(Request::Cost))
-    {
-      updateEndEffectorCompensationContactWrenches(t, x);
-    }
   }
 
   const vector3_t& LeggedPrecomputation::getEndEffectorPosition(size_t endEffectorIndex) const
@@ -305,12 +299,6 @@ namespace legged_locomotion_mpc
     return referenceTrajectoryPoint_.clearances[endEffectorIndex];
   }
 
-  const vector6_t& LeggedPrecomputation::getEndEffectorCompensationContactWrench(
-    size_t endEffectorIndex) const
-  {
-    assert(endEffectorIndex < endEffectorNumber_);
-    return endEffectorCompensationContactWrenches_[endEffectorIndex];
-  }
 
   void LeggedPrecomputation::updateEndEffectorPositions(scalar_t time, 
     const vector_t& state)
@@ -411,13 +399,6 @@ namespace legged_locomotion_mpc
     getValuesFromApproximations(collisionLinkEulerAngleDerivaties_, collisionLinkEulerAngles_);
   }
 
-  void LeggedPrecomputation::updateEndEffectorCompensationContactWrenches(scalar_t time, 
-    const vector_t& state)
-  {
-    const auto contactFlags = referenceManager_.getContactFlags(time);
-    endEffectorCompensationContactWrenches_ = weightCompensator_.getContactWrenches(state, 
-      contactFlags);
-  }
 
   matrix3_t LeggedPrecomputation::getRotationTimesVectorGradient(
     const vector3_t& eulerAnglesZYX, const vector3_t& vector) const
