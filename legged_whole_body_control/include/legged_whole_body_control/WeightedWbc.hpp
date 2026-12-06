@@ -40,6 +40,10 @@ namespace legged_whole_body_control
         ocs2::scalar_t weightEndEffectorsTrackingTask = 1.0;
         ocs2::scalar_t weightContactForceTrackingTask = 1.0;
         ocs2::scalar_t weightTorqueRegularizationTask = 0.01;
+
+        // Soft torque rate: weight of ||tau - tau_prev||^2 (tau_prev: last solution), smooths torque changes
+        // also inside the hard torque rate limits. Required in the settings file, 0.0: not used
+        ocs2::scalar_t weightTorqueRateTask = 0.0;
       };
 
       WeightedWbc(const ocs2::PinocchioInterface& pinocchioInterface, 
@@ -50,7 +54,7 @@ namespace legged_whole_body_control
 
     private:
 
-      Task formulateWeightedTask();
+      Task formulateWeightedTask(ocs2::scalar_t time);
 
       // Torque rate limits are added when given (not nullptr)
       Task formulateConstraints(const Task* torqueRateLimits);

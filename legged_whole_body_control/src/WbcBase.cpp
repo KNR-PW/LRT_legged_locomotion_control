@@ -156,6 +156,15 @@ namespace legged_whole_body_control
       }
     }
 
+    if(settings_.useTorqueLimitsTask)
+    {
+      const scalar_t scale = settings_.torqueLimitsSettings.torqueLimitScale;
+      if(!std::isfinite(scale) || !(scale > 0.0) || scale > 1.0)
+      {
+        throw std::invalid_argument("[WbcBase]: Torque limit scale not in (0, 1]!");
+      }
+    }
+
     if(settings_.useTorqueRateLimitsTask)
     {
       const scalar_t rate = settings_.torqueRateLimitsSettings.maximumTorqueRate;
@@ -486,9 +495,10 @@ namespace legged_whole_body_control
     const vector_t jointMinTorque = -jointMaxTorque;
 #endif
 
-    // tau <= tau_max, -tau <= -tau_min
+    // tau <= scale * tau_max, -tau <= -scale * tau_min
+    const scalar_t scale = settings_.torqueLimitsSettings.torqueLimitScale;
     vector_t f(2 * info_.actuatedDofNum);
-    f << jointMaxTorque, -jointMinTorque;
+    f << scale * jointMaxTorque, -scale * jointMinTorque;
     
     return Task(matrix_t(), vector_t(), std::move(d), std::move(f));
   }
@@ -859,12 +869,11 @@ namespace legged_whole_body_control
   Task WbcBase::formulateTorqueRateLimitsTask(scalar_t time, scalar_t maximumTorqueRate) const
   {
     // Nothing to limit before the first solution and when it is outdated (e.g. after reactivation)
-    const scalar_t period = 1.0 / settings_.desiredFrequency;
-    constexpr scalar_t maximumSolutionAgePeriods = 10.0;
-    if(!solutionAvailable_ || time < solutionTime_ || time - solutionTime_ > maximumSolutionAgePeriods * period)
+    if(!isPreviousSolutionValid(time))
     {
       return Task(numberOfDecisionVariables_);
     }
+    const scalar_t period = 1.0 / settings_.desiredFrequency;
 
     // Change is limited since the last solution, commands are sent once per WBC period, so at least
     // one period: repeated observation times do not allow bigger changes. Unsolved problems keep the
@@ -885,6 +894,35 @@ namespace legged_whole_body_control
     f << previousTorques.array() + maximumChange, -(previousTorques.array() - maximumChange);
 
     return Task(matrix_t(), vector_t(), std::move(d), std::move(f));
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  bool WbcBase::isPreviousSolutionValid(scalar_t time) const
+  {
+    const scalar_t period = 1.0 / settings_.desiredFrequency;
+    constexpr scalar_t maximumSolutionAgePeriods = 10.0;
+    return solutionAvailable_ && time >= solutionTime_ && time - solutionTime_ <= maximumSolutionAgePeriods * period;
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  Task WbcBase::formulateTorqueRateTask(scalar_t time) const
+  {
+    if(!isPreviousSolutionValid(time))
+    {
+      return Task(numberOfDecisionVariables_);
+    }
+
+    // [0 0 I] x = tau_prev
+    matrix_t a = matrix_t::Zero(info_.actuatedDofNum, numberOfDecisionVariables_);
+    const size_t startIndex = info_.generalizedCoordinatesNum + 3 * info_.numThreeDofContacts + 6 * info_.numSixDofContacts;
+    a.block(0, startIndex, info_.actuatedDofNum, info_.actuatedDofNum).setIdentity();
+    vector_t b = currentResult_.tail(info_.actuatedDofNum);
+
+    return Task(std::move(a), std::move(b), matrix_t(), vector_t());
   }
 
   /******************************************************************************************************/
@@ -980,6 +1018,22 @@ namespace legged_whole_body_control
     loadData::loadPtreeValue(pt, settings.useBaseTrackingTask, fieldName + ".useBaseTrackingTask", verbose);
     loadData::loadPtreeValue(pt, settings.useTorqueRegularizationTask, fieldName + ".useTorqueRegularizationTask", verbose);
     loadData::loadPtreeValue(pt, settings.useTorqueRateLimitsTask, fieldName + ".useTorqueRateLimitsTask", verbose);
+
+    // Required when the task is used
+    if(settings.useTorqueLimitsTask)
+    {
+      const std::string scaleName = fieldName + ".torqueLimitsSettings.torqueLimitScale";
+      if(!pt.get_child_optional(scaleName))
+      {
+        throw std::invalid_argument("[WbcBase]: torqueLimitsSettings.torqueLimitScale must be set (1.0: URDF limits)!");
+      }
+      loadData::loadPtreeValue(pt, settings.torqueLimitsSettings.torqueLimitScale, scaleName, verbose);
+      const scalar_t scale = settings.torqueLimitsSettings.torqueLimitScale;
+      if(!std::isfinite(scale) || !(scale > 0.0) || scale > 1.0)
+      {
+        throw std::invalid_argument("[WbcBase]: Torque limit scale not in (0, 1]!");
+      }
+    }
 
     // Required when the task is used
     if(settings.useTorqueRateLimitsTask)

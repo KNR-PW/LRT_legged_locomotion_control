@@ -84,7 +84,7 @@ namespace legged_whole_body_control
     torqueRateLimitsRelaxationReason_.clear();
 
     // Stacked tasks always have (rows x numberOfDecisionVariables_) matrices, as expected by the solver
-    const Task weightedTask = formulateWeightedTask();
+    const Task weightedTask = formulateWeightedTask(time);
 
     // H = a^T a, only the lower triangle is computed
     matrix_t H = matrix_t::Zero(numberOfDecisionVariables_, numberOfDecisionVariables_);
@@ -233,7 +233,7 @@ namespace legged_whole_body_control
   /******************************************************************************************************/
   /******************************************************************************************************/
   /******************************************************************************************************/
-  Task WeightedWbc::formulateWeightedTask()
+  Task WeightedWbc::formulateWeightedTask(scalar_t time)
   {
     std::vector<Task> tasks;
     tasks.reserve(MAX_TASK_NUMBER);
@@ -252,6 +252,12 @@ namespace legged_whole_body_control
     if(settings_.useContactForceTrackingTask)
     {
       tasks.push_back(std::sqrt(weights_.weightContactForceTrackingTask) * formulateContactForceTrackingTask());
+    }
+
+    // Soft torque rate (empty without a valid previous solution)
+    if(weights_.weightTorqueRateTask > 0.0)
+    {
+      tasks.push_back(std::sqrt(weights_.weightTorqueRateTask) * formulateTorqueRateTask(time));
     }
 
     // References are taken after all insertions, so they stay valid
@@ -342,6 +348,17 @@ namespace legged_whole_body_control
     if(weights.weightTorqueRegularizationTask < 0.0)
     {
       throw std::invalid_argument("[WeightedWbc]: Torque regularization task weight smaller than 0!");
+    }
+
+    // Required (0.0: soft torque rate not used)
+    if(!pt.get_child_optional(fieldName + ".weightTorqueRateTask"))
+    {
+      throw std::invalid_argument("[WeightedWbc]: weightTorqueRateTask must be set (0.0: not used)!");
+    }
+    loadData::loadPtreeValue(pt, weights.weightTorqueRateTask, fieldName + ".weightTorqueRateTask", verbose);
+    if(!std::isfinite(weights.weightTorqueRateTask) || weights.weightTorqueRateTask < 0.0)
+    {
+      throw std::invalid_argument("[WeightedWbc]: Torque rate task weight smaller than 0 or not finite!");
     }
 
     if(verbose) 

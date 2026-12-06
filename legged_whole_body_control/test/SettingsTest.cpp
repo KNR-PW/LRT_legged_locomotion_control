@@ -39,6 +39,7 @@ TEST(WbcBaseSettingsTest, loader)
   EXPECT_TRUE(settings.useFrictionConeTask == true);
   EXPECT_TRUE(settings.useTorqueRegularizationTask == true);
   EXPECT_TRUE(settings.useTorqueRateLimitsTask == true);
+  EXPECT_NEAR(settings.torqueLimitsSettings.torqueLimitScale, 0.95, eps);
   EXPECT_NEAR(settings.torqueRateLimitsSettings.maximumTorqueRate, 1234.0, eps);
   EXPECT_NEAR(settings.torqueRateLimitsSettings.relaxedMaximumTorqueRate, 4321.0, eps);
 
@@ -125,4 +126,5 @@ TEST(WeightedWbcSettingsTest, loader)
     - trueWeightContactForceTrackingTask) < eps);
   EXPECT_TRUE(std::abs(weights.weightTorqueRegularizationTask
     - trueWeightTorqueRegularizationTask) < eps);
+  EXPECT_TRUE(std::abs(weights.weightTorqueRateTask - 5.0) < eps);
 }

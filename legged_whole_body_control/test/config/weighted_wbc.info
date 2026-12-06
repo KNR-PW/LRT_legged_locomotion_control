@@ -4,4 +4,5 @@ weighted_wbc_settings
   weightEndEffectorsTrackingTask 2.0
   weightContactForceTrackingTask 3.0
   weightTorqueRegularizationTask 4.0
+  weightTorqueRateTask 5.0
 }

@@ -188,6 +188,14 @@ wbc_base_settings
     frictionCoefficient 0.5
   }
 
+  ; Torque limits = URDF effort limits * torqueLimitScale, in (0, 1], required with useTorqueLimitsTask.
+  ; 1.0: full limits, the margin is in the MPC (joint_torque_limits_soft_constraint_settings.torqueLimitScale).
+  ; With 0.75 here (26.2 Nm) knees were at the WBC limit 5-10 % of time and 8 % of touchdowns were late (bag_215413)
+  torqueLimitsSettings
+  {
+    torqueLimitScale 1.0
+  }
+
   ; Hard limit of joint torque changes since the last WBC solution [Nm/s], 5000: 10 Nm per 2 ms (500 Hz).
   ; After unsolved problems (previous command kept) the allowed change grows with the time since the last
   ; solution. Removes torque jumps at contact switches (up to 44 Nm per 2 ms in bag_171420, median 0.5),
@@ -210,4 +218,11 @@ weighted_wbc_settings
   weightEndEffectorsTrackingTask 2.5
   weightContactForceTrackingTask 0.05
   weightTorqueRegularizationTask 0.01
+
+  ; Soft torque rate: weight of ||tau - tau_prev||^2 [1/Nm^2], tau_prev from the last WBC solution (2 ms earlier).
+  ; Smooths torque changes inside the hard torque rate limits (knees were at the 2 Nm per 2 ms band in about 10 %
+  ; of solutions, bag_215413). Required, 0.0: not used. With these weights (unit test, step of the desired force):
+  ; 1: first torque step -14 %, 3: -33 % (90 % of the change after 4 ms), 10: -62 % (8 ms), 30: -83 % (24 ms).
+  ; Not tuned in sim yet
+  weightTorqueRateTask 5.0
 }

@@ -62,6 +62,7 @@ namespace
     public:
       using WbcBase::WbcBase;
       using WbcBase::formulateTorqueRateLimitsTask;
+      using WbcBase::formulateTorqueLimitsTask;
 
       void setSolution(scalar_t time, const vector_t& jointTorques)
       {
@@ -379,6 +380,7 @@ TEST(TorqueRateLimitsSettingsTest, loader)
          << "  endEffectorThreeDofNames\n  {\n    [0] foot_link\n  }\n  endEffectorSixDofNames\n  {\n  }\n"
          << "  contactSphereRadiuses\n  {\n    [0] 0.0\n  }\n"
          << "  useBaseTrackingTask false\n  useEndEffectorsTrackingTask false\n  useFrictionConeTask false\n"
+         << "  useTorqueLimitsTask false\n"
          << "  desiredFrequency 500.0\n" << rateLimits << "}\n";
     file.close();
     return loadWbcBaseSettings(path, "wbc_base_settings", false);
@@ -401,4 +403,99 @@ TEST(TorqueRateLimitsSettingsTest, loader)
   EXPECT_THROW(load("  useTorqueRateLimitsTask true\n"), std::invalid_argument);
   EXPECT_THROW(load("  useTorqueRateLimitsTask true\n  torqueRateLimitsSettings\n  {\n    maximumTorqueRate -1.0\n  }\n"),
     std::invalid_argument);
+}
+
+TEST_F(TorqueRateLimitsTest, torqueLimitScale)
+{
+  auto settings = createSettings(false, 0.0);
+  settings.useTorqueLimitsTask = true;
+  const WbcBaseAccess fullLimits(interface_, info_, settings);
+  settings.torqueLimitsSettings.torqueLimitScale = 0.8;
+  const WbcBaseAccess scaledLimits(interface_, info_, settings);
+
+  // Bounds of the torque limits task are scaled
+  const Task full = fullLimits.formulateTorqueLimitsTask();
+  const Task scaled = scaledLimits.formulateTorqueLimitsTask();
+  ASSERT_EQ(full.f_.size(), scaled.f_.size());
+  EXPECT_GT(full.f_.cwiseAbs().minCoeff(), 0.0);
+  EXPECT_LT((scaled.f_ - 0.8 * full.f_).norm(), 1e-12);
+  EXPECT_LT((scaled.d_ - full.d_).norm(), 1e-12);
+
+  for(const scalar_t wrongScale: {0.0, -0.5, 1.2, std::numeric_limits<scalar_t>::quiet_NaN()})
+  {
+    settings.torqueLimitsSettings.torqueLimitScale = wrongScale;
+    EXPECT_THROW(WbcBaseAccess(interface_, info_, settings), std::invalid_argument) << "scale " << wrongScale;
+  }
+}
+
+TEST(TorqueLimitsSettingsTest, loader)
+{
+  const auto load = [](const std::string& torqueLimits)
+  {
+    const std::string path = (std::filesystem::temp_directory_path() / "wbc_torque_limits_test.info").string();
+    std::ofstream file(path);
+    file << "wbc_base_settings\n{\n  worldLinkName world\n  baseLinkName trunk_link\n"
+         << "  endEffectorThreeDofNames\n  {\n    [0] foot_link\n  }\n  endEffectorSixDofNames\n  {\n  }\n"
+         << "  contactSphereRadiuses\n  {\n    [0] 0.0\n  }\n"
+         << "  useBaseTrackingTask false\n  useEndEffectorsTrackingTask false\n  useFrictionConeTask false\n"
+         << "  desiredFrequency 500.0\n" << torqueLimits << "}\n";
+    file.close();
+    return loadWbcBaseSettings(path, "wbc_base_settings", false);
+  };
+
+  EXPECT_DOUBLE_EQ(load("  useTorqueLimitsTask true\n  torqueLimitsSettings\n  {\n    torqueLimitScale 0.9\n  }\n")
+    .torqueLimitsSettings.torqueLimitScale, 0.9);
+
+  // Required only when the task is used
+  EXPECT_NO_THROW(load("  useTorqueLimitsTask false\n"));
+  EXPECT_THROW(load("  useTorqueLimitsTask true\n"), std::invalid_argument);
+  EXPECT_THROW(load(""), std::invalid_argument);  // task is used by default
+  EXPECT_THROW(load("  torqueLimitsSettings\n  {\n    torqueLimitScale 1.5\n  }\n"), std::invalid_argument);
+}
+
+TEST_F(TorqueRateLimitsTest, softTorqueRateSmoothsSteps)
+{
+  // Desired contact force steps from 40 N to 120 N, no hard torque rate limits
+  std::vector<scalar_t> forces(5, 40.0);
+  forces.resize(400, 120.0);
+
+  // Weights as in the robot config (legged_wbc.info)
+  WeightedWbc::Weights weights;
+  weights.weightBaseTrackingTask = 10.0;
+  weights.weightEndEffectorsTrackingTask = 2.5;
+  weights.weightContactForceTrackingTask = 0.05;
+  weights.weightTorqueRegularizationTask = 0.01;
+  // Weight 10: first step about 0.7 instead of 1.8 Nm, 90 % of the change after 4 solutions (8 ms)
+  WeightedWbc::Weights rateWeights = weights;
+  rateWeights.weightTorqueRateTask = 10.0;
+  WeightedWbc unsmoothed(interface_, info_, createSettings(false, 0.0), weights);
+  WeightedWbc smoothed(interface_, info_, createSettings(false, 0.0), rateWeights);
+  const auto unsmoothedTorques = run(unsmoothed, forces);
+  const auto smoothedTorques = run(smoothed, forces);
+
+  // Step at the change of the desired force is smaller
+  const scalar_t unsmoothedStep = (unsmoothedTorques[5] - unsmoothedTorques[4]).cwiseAbs().maxCoeff();
+  const scalar_t smoothedStep = (smoothedTorques[5] - smoothedTorques[4]).cwiseAbs().maxCoeff();
+  EXPECT_LT(smoothedStep, 0.5 * unsmoothedStep) << "steps " << smoothedStep << " " << unsmoothedStep;
+
+  // Same torques before the step and after the transition (cost is zero for constant torques)
+  EXPECT_LT((smoothedTorques[4] - unsmoothedTorques[4]).norm(), 1e-4);
+  EXPECT_LT((smoothedTorques.back() - unsmoothedTorques.back()).norm(), 1e-3);
+}
+
+TEST(WeightedWbcSettingsTest, torqueRateWeightIsRequired)
+{
+  const auto load = [](const std::string& rateWeight)
+  {
+    const std::string path = (std::filesystem::temp_directory_path() / "weighted_wbc_rate_test.info").string();
+    std::ofstream file(path);
+    file << "weighted_wbc_settings\n{\n  weightBaseTrackingTask 1.0\n  weightEndEffectorsTrackingTask 1.0\n"
+         << "  weightContactForceTrackingTask 1.0\n  weightTorqueRegularizationTask 0.01\n" << rateWeight << "}\n";
+    file.close();
+    return loadWeightedWbcSettings(path, "weighted_wbc_settings", false);
+  };
+  EXPECT_DOUBLE_EQ(load("  weightTorqueRateTask 0.1\n").weightTorqueRateTask, 0.1);
+  EXPECT_DOUBLE_EQ(load("  weightTorqueRateTask 0.0\n").weightTorqueRateTask, 0.0);
+  EXPECT_THROW(load(""), std::invalid_argument);
+  EXPECT_THROW(load("  weightTorqueRateTask -1.0\n"), std::invalid_argument);
 }

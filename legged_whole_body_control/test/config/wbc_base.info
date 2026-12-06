@@ -214,6 +214,11 @@ wbc_base_settings
     }
   }
 
+  torqueLimitsSettings
+  {
+    torqueLimitScale 0.95
+  }
+
   torqueRateLimitsSettings
   {
     maximumTorqueRate 1234.0

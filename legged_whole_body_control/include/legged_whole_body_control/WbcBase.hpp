@@ -67,6 +67,13 @@ namespace legged_whole_body_control
         ocs2::scalar_t frictionCoefficient = 0.5;
       };
 
+      struct TorqueLimitsTaskSettings
+      {
+        // Torque limits are the URDF effort limits times this scale, in (0, 1] (required when the
+        // torque limits task is used). 1.0: URDF limits
+        ocs2::scalar_t torqueLimitScale = 1.0;
+      };
+
       struct TorqueRateLimitsTaskSettings
       {
         // Maximum change of joint torques per second [Nm/s], must be positive. Change since the last
@@ -109,6 +116,7 @@ namespace legged_whole_body_control
         BaseTrackingTaskSettings baseSettings;
         EndEffectorsTrackingTaskSettings endEffectorSettings;
         FrictionConeTaskSettings frictionConeSettings;
+        TorqueLimitsTaskSettings torqueLimitsSettings;
         TorqueRateLimitsTaskSettings torqueRateLimitsSettings;
 
         ocs2::scalar_t desiredFrequency;
@@ -188,6 +196,14 @@ namespace legged_whole_body_control
 
     // Torque rate limits with the given maximum torque rate [Nm/s]
     Task formulateTorqueRateLimitsTask(ocs2::scalar_t time, ocs2::scalar_t maximumTorqueRate) const;
+
+    // Change of joint torques since the last solution: [0 0 I] x = tau_prev (to be weighted).
+    // Empty (no rows) when there is no valid previous solution
+    Task formulateTorqueRateTask(ocs2::scalar_t time) const;
+
+    // Last solution can be used for torque rate limits and costs: it exists, time does not go back
+    // and it is not older than 10 WBC periods (e.g. after reactivation)
+    bool isPreviousSolutionValid(ocs2::scalar_t time) const;
 
     size_t numberOfDecisionVariables_;
     
