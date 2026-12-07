@@ -32,16 +32,26 @@ namespace legged_locomotion_mpc
 {
   namespace cost
   {
+    /**
+     * Cost of actuator torques: 0.5 (T tau)^T W (T tau), tau: approximated joint torques, T: joint to actuator
+     * torque map of the transmissions (identity without transmissions), W: diagonal actuator weights
+     */
     class JointTorqueCost: public ocs2::StateInputCost
     {
       public: 
         struct JointTorqueWeights
         {
+          // Weights of actuators, actuator i has the index of joint i
           ocs2::vector_t weights;
         };
       
+        /**
+         * @param [in] info: floating base model info
+         * @param [in] jointWeights: actuator weights
+         * @param [in] jointToActuatorTorqueMap: tau_a = T tau_j (JointTransmissions::getJointToActuatorEffortMap())
+         */
         JointTorqueCost(floating_base_model::FloatingBaseModelInfo info,
-          JointTorqueWeights jointWeights);
+          JointTorqueWeights jointWeights, const ocs2::matrix_t& jointToActuatorTorqueMap);
         
         JointTorqueCost* clone() const override;
         
@@ -60,6 +70,9 @@ namespace legged_locomotion_mpc
         const floating_base_model::FloatingBaseModelInfo info_;
 
         const JointTorqueWeights jointWeights_;
+
+        // T^T W T
+        ocs2::matrix_t weightMatrix_;
     };
 
   /**

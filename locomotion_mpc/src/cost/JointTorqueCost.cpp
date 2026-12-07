@@ -31,13 +31,22 @@ namespace legged_locomotion_mpc
     using namespace floating_base_model;
 
     JointTorqueCost::JointTorqueCost(FloatingBaseModelInfo info, 
-      JointTorqueCost::JointTorqueWeights jointWeights):
+      JointTorqueCost::JointTorqueWeights jointWeights, const matrix_t& jointToActuatorTorqueMap):
         info_(std::move(info)), jointWeights_(std::move(jointWeights))
     {
       if(jointWeights_.weights.size() != info_.actuatedDofNum)
       {
         throw std::invalid_argument("[JointTorqueCost]: Wrong size for joint torque weights!");
       }
+      if(jointToActuatorTorqueMap.rows() != info_.actuatedDofNum
+        || jointToActuatorTorqueMap.cols() != info_.actuatedDofNum)
+      {
+        throw std::invalid_argument("[JointTorqueCost]: Wrong size of joint to actuator torque map!");
+      }
+
+      // 0.5 (T tau)^T W (T tau) = 0.5 tau^T (T^T W T) tau
+      weightMatrix_ = jointToActuatorTorqueMap.transpose() * jointWeights_.weights.asDiagonal()
+        * jointToActuatorTorqueMap;
     }
 
     JointTorqueCost* JointTorqueCost::clone() const
@@ -53,8 +62,7 @@ namespace legged_locomotion_mpc
 
       const auto& torqueApprox = leggedPrecomputation.getApproximatedJointTorques();
 
-      const scalar_t cost = 0.5 * torqueApprox.transpose() 
-        * jointWeights_.weights.asDiagonal() * torqueApprox;
+      const scalar_t cost = 0.5 * torqueApprox.transpose() * weightMatrix_ * torqueApprox;
 
       return cost;
     }
@@ -68,8 +76,7 @@ namespace legged_locomotion_mpc
 
       const auto& torqueApproxDerivative = leggedPrecomputation.getApproximatedJointTorquesDerivatives();
 
-      const vector_t scaledTorque = jointWeights_.weights.asDiagonal() 
-        * torqueApproxDerivative.f;
+      const vector_t scaledTorque = weightMatrix_ * torqueApproxDerivative.f;
 
       const size_t forceSize = 3 * info_.numThreeDofContacts + 6 * info_.numSixDofContacts;
 
@@ -93,12 +100,12 @@ namespace legged_locomotion_mpc
         dTorquedQ.transpose() * scaledTorque;
       cost.dfdu.block(0, 0, forceSize, 1).noalias() =  dTorquedF.transpose() * scaledTorque;
 
-      const matrix_t scaledDToqueQ = jointWeights_.weights.asDiagonal() * dTorquedQ;
+      const matrix_t scaledDToqueQ = weightMatrix_ * dTorquedQ;
 
       cost.dfdxx.block(6, 6, info_.generalizedCoordinatesNum, info_.generalizedCoordinatesNum).noalias() = 
         dTorquedQ.transpose() * scaledDToqueQ;
       cost.dfduu.block(0, 0, forceSize, forceSize).noalias() = 
-        dTorquedF.transpose() * jointWeights_.weights.asDiagonal() * dTorquedF;
+        dTorquedF.transpose() * weightMatrix_ * dTorquedF;
       cost.dfdux.block(0, 6, forceSize, info_.generalizedCoordinatesNum).noalias() = 
         dTorquedF.transpose() * scaledDToqueQ;
 
@@ -106,7 +113,7 @@ namespace legged_locomotion_mpc
     }
 
     JointTorqueCost::JointTorqueCost(const JointTorqueCost& rhs):
-      StateInputCost(), info_(rhs.info_), jointWeights_(rhs.jointWeights_) {}
+      StateInputCost(), info_(rhs.info_), jointWeights_(rhs.jointWeights_), weightMatrix_(rhs.weightMatrix_) {}
 
     JointTorqueCost::JointTorqueWeights loadJointTorqueWeights(const std::string& filename,
       const FloatingBaseModelInfo& info, const pinocchio::Model& robotModel,

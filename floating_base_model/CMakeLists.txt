@@ -50,6 +50,7 @@ add_library(${PROJECT_NAME}
   src/FloatingBaseModelPinocchioMapping.cpp
   src/PinocchioFloatingBaseDynamics.cpp
   src/PinocchioFloatingBaseDynamicsAD.cpp
+  src/JointTransmissions.cpp
 )
 
 target_include_directories(${PROJECT_NAME}
@@ -114,6 +115,7 @@ if (BUILD_TESTING)
             test/ModelHelperFunctionsTest.cpp
             test/FloatingBaseModelPinocchioMappingTest.cpp
             test/PinocchioFloatingBaseDynamicsTest.cpp
+            test/JointTransmissionsTest.cpp
     )
     ament_target_dependencies(${PROJECT_NAME}_test ${THIS_PACKAGE_DEPENDS})
     target_include_directories(${PROJECT_NAME}_test PRIVATE test/include)

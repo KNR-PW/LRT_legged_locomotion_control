@@ -39,11 +39,12 @@ namespace legged_locomotion_mpc
   /******************************************************************************************************/
   JointTorqueLimitsSoftConstraint::JointTorqueLimitsSoftConstraint(
     FloatingBaseModelInfo info, vector_t nominalTorques, 
-    vector_t torqueLimits, JointTorqueLimitsSoftConstraint::Settings settings):
+    vector_t torqueLimits, matrix_t jointToActuatorTorqueMap, JointTorqueLimitsSoftConstraint::Settings settings):
       StateInputCost(),
       info_(std::move(info)),
       torqueRelaxedBarrierPenaltyPtr_(new RelaxedBarrierPenalty(settings.barrierSettings)),
-      torqueLimits_(settings.torqueLimitScale * torqueLimits), nominalTorqueOffset_(0.0)
+      torqueLimits_(settings.torqueLimitScale * torqueLimits),
+      jointToActuatorTorqueMap_(std::move(jointToActuatorTorqueMap)), nominalTorqueOffset_(0.0)
   {
     if(!std::isfinite(settings.torqueLimitScale) || settings.torqueLimitScale <= 0.0
       || settings.torqueLimitScale > 1.0)
@@ -59,6 +60,11 @@ namespace legged_locomotion_mpc
     {
       throw std::invalid_argument("[JointTorqueLimitsSoftConstraint]: Wrong size of torque limits!");
     }
+    if(jointToActuatorTorqueMap_.rows() != info_.actuatedDofNum
+      || jointToActuatorTorqueMap_.cols() != info_.actuatedDofNum)
+    {
+      throw std::invalid_argument("[JointTorqueLimitsSoftConstraint]: Wrong size of joint to actuator torque map!");
+    }
 
     /**
      * Get offset
@@ -68,8 +74,9 @@ namespace legged_locomotion_mpc
      * offset does not change the optimal solution, but gives peace of mind that the
      * cost values are in a reasonable absolute range.
      */
-    const vector_t upperBoundTorqueOffset = torqueLimits_ - nominalTorques;
-    const vector_t lowerBoundTorqueOffset = torqueLimits_ + nominalTorques;
+    const vector_t nominalActuatorTorques = jointToActuatorTorqueMap_ * nominalTorques;
+    const vector_t upperBoundTorqueOffset = torqueLimits_ - nominalActuatorTorques;
+    const vector_t lowerBoundTorqueOffset = torqueLimits_ + nominalActuatorTorques;
 
     nominalTorqueOffset_ = -1.0 * (upperBoundTorqueOffset.unaryExpr([&](scalar_t hi) 
       {
@@ -96,10 +103,10 @@ namespace legged_locomotion_mpc
     const PreComputation& preComp) const
   {
     const auto& leggedPrecomputation = cast<LeggedPrecomputation>(preComp);
-    const vector_t& torqueApprox = leggedPrecomputation.getApproximatedJointTorques();
+    const vector_t actuatorTorques = jointToActuatorTorqueMap_ * leggedPrecomputation.getApproximatedJointTorques();
     
-    const vector_t upperBoundTorqueOffset = torqueLimits_ - torqueApprox;
-    const vector_t lowerBoundTorqueOffset = torqueLimits_ + torqueApprox;
+    const vector_t upperBoundTorqueOffset = torqueLimits_ - actuatorTorques;
+    const vector_t lowerBoundTorqueOffset = torqueLimits_ + actuatorTorques;
 
     return upperBoundTorqueOffset.unaryExpr([&](scalar_t hi) 
       {
@@ -122,13 +129,17 @@ namespace legged_locomotion_mpc
     const VectorFunctionLinearApproximation& torqueApproxDerivative = 
       leggedPrecomputation.getApproximatedJointTorquesDerivatives();
 
-    const vector_t upperBoundTorqueOffset = torqueLimits_ - torqueApproxDerivative.f;
-    const vector_t lowerBoundTorqueOffset = torqueLimits_ + torqueApproxDerivative.f;
+    // Actuator torques and their derivatives
+    const vector_t actuatorTorques = jointToActuatorTorqueMap_ * torqueApproxDerivative.f;
+    const vector_t upperBoundTorqueOffset = torqueLimits_ - actuatorTorques;
+    const vector_t lowerBoundTorqueOffset = torqueLimits_ + actuatorTorques;
 
     const size_t forceSize = 3 * info_.numThreeDofContacts + 6 * info_.numSixDofContacts;
     
-    const matrix_t dTorquedQ = torqueApproxDerivative.dfdx.block(0, 6, info_.actuatedDofNum, info_.generalizedCoordinatesNum);
-    const matrix_t dTorquedF = torqueApproxDerivative.dfdu.block(0, 0, info_.actuatedDofNum, forceSize);
+    const matrix_t dTorquedQ = jointToActuatorTorqueMap_ * torqueApproxDerivative.dfdx.block(0, 6,
+      info_.actuatedDofNum, info_.generalizedCoordinatesNum);
+    const matrix_t dTorquedF = jointToActuatorTorqueMap_ * torqueApproxDerivative.dfdu.block(0, 0,
+      info_.actuatedDofNum, forceSize);
     
     ScalarFunctionQuadraticApproximation cost;
 
@@ -186,7 +197,8 @@ namespace legged_locomotion_mpc
   JointTorqueLimitsSoftConstraint::JointTorqueLimitsSoftConstraint(const JointTorqueLimitsSoftConstraint &rhs):
     StateInputCost(), info_(rhs.info_), 
     torqueRelaxedBarrierPenaltyPtr_(rhs.torqueRelaxedBarrierPenaltyPtr_->clone()),
-    torqueLimits_(rhs.torqueLimits_), nominalTorqueOffset_(rhs.nominalTorqueOffset_) {}
+    torqueLimits_(rhs.torqueLimits_), jointToActuatorTorqueMap_(rhs.jointToActuatorTorqueMap_),
+    nominalTorqueOffset_(rhs.nominalTorqueOffset_) {}
 
   /******************************************************************************************************/
   /******************************************************************************************************/

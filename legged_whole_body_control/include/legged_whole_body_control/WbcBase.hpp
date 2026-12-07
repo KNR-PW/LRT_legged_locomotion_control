@@ -28,6 +28,7 @@
 
 #include <floating_base_model/FloatingBaseModelInfo.hpp>
 #include <floating_base_model/FloatingBaseModelPinocchioMapping.hpp>
+#include <floating_base_model/JointTransmissions.hpp>
 
 #include <legged_whole_body_control/Task.h>
 
@@ -119,6 +120,11 @@ namespace legged_whole_body_control
         TorqueLimitsTaskSettings torqueLimitsSettings;
         TorqueRateLimitsTaskSettings torqueRateLimitsSettings;
 
+        // Transmissions between joints and actuators (empty: actuators = joints). Torque limits, torque rate
+        // limits, torque rate cost and torque regularization are formulated for actuator torques T tau,
+        // URDF effort limits of joint i are limits of actuator i
+        floating_base_model::JointTransmissionsSettings jointTransmissions;
+
         ocs2::scalar_t desiredFrequency;
       };
 
@@ -188,7 +194,7 @@ namespace legged_whole_body_control
     Task formulateTorqueRegularizationTask() const;
 
     /**
-     * Joint torques within maximumTorqueRate / desiredFrequency (one WBC period) of the last solution,
+     * Actuator torques within maximumTorqueRate / desiredFrequency (one WBC period) of the last solution,
      * also when the observation time did not change or some problems were not solved. Empty task (no rows)
      * before the first solution and when the last solution is older than 10 WBC periods (or newer than time)
      */
@@ -197,7 +203,7 @@ namespace legged_whole_body_control
     // Torque rate limits with the given maximum torque rate [Nm/s]
     Task formulateTorqueRateLimitsTask(ocs2::scalar_t time, ocs2::scalar_t maximumTorqueRate) const;
 
-    // Change of joint torques since the last solution: [0 0 I] x = tau_prev (to be weighted).
+    // Change of actuator torques since the last solution: [0 0 T] x = T tau_prev (to be weighted).
     // Empty (no rows) when there is no valid previous solution
     Task formulateTorqueRateTask(ocs2::scalar_t time) const;
 
@@ -263,6 +269,9 @@ namespace legged_whole_body_control
     std::string torqueRateLimitsRelaxationReason_;
 
     ocs2::matrix_t jointActuationMatrix_;
+
+    // T: actuator torques from joint torques, tau_a = T tau (identity without transmissions)
+    ocs2::matrix_t jointToActuatorTorqueMap_;
 
     // Depends only on the model, formulated once
     Task torqueLimitsTask_;

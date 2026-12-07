@@ -381,7 +381,9 @@ TEST(TorqueRateLimitsSettingsTest, loader)
          << "  contactSphereRadiuses\n  {\n    [0] 0.0\n  }\n"
          << "  useBaseTrackingTask false\n  useEndEffectorsTrackingTask false\n  useFrictionConeTask false\n"
          << "  useTorqueLimitsTask false\n"
-         << "  desiredFrequency 500.0\n" << rateLimits << "}\n";
+         << "  desiredFrequency 500.0\n" << rateLimits << "}\n"
+         << "joint_transmissions\n{\n  simpleTransmissions\n  {\n  }\n  differentialTransmissions\n  {\n  }\n"
+         << "  fourBarLinkages\n  {\n  }\n}\n";
     file.close();
     return loadWbcBaseSettings(path, "wbc_base_settings", false);
   };
@@ -438,7 +440,9 @@ TEST(TorqueLimitsSettingsTest, loader)
          << "  endEffectorThreeDofNames\n  {\n    [0] foot_link\n  }\n  endEffectorSixDofNames\n  {\n  }\n"
          << "  contactSphereRadiuses\n  {\n    [0] 0.0\n  }\n"
          << "  useBaseTrackingTask false\n  useEndEffectorsTrackingTask false\n  useFrictionConeTask false\n"
-         << "  desiredFrequency 500.0\n" << torqueLimits << "}\n";
+         << "  desiredFrequency 500.0\n" << torqueLimits << "}\n"
+         << "joint_transmissions\n{\n  simpleTransmissions\n  {\n  }\n  differentialTransmissions\n  {\n  }\n"
+         << "  fourBarLinkages\n  {\n  }\n}\n";
     file.close();
     return loadWbcBaseSettings(path, "wbc_base_settings", false);
   };
@@ -498,4 +502,56 @@ TEST(WeightedWbcSettingsTest, torqueRateWeightIsRequired)
   EXPECT_DOUBLE_EQ(load("  weightTorqueRateTask 0.0\n").weightTorqueRateTask, 0.0);
   EXPECT_THROW(load(""), std::invalid_argument);
   EXPECT_THROW(load("  weightTorqueRateTask -1.0\n"), std::invalid_argument);
+}
+
+TEST_F(TorqueRateLimitsTest, fourBarLinkageActuatorTorques)
+{
+  // Knee driven by a four bar linkage: actuator torques tau_a1 = tau_thigh - tau_knee, tau_a2 = tau_knee
+  auto settings = createSettings(true, 5000.0);
+  settings.useTorqueLimitsTask = true;
+  TwoJointTransmissionSettings linkage;
+  linkage.firstJoint = "thigh_joint";
+  linkage.secondJoint = "knee_joint";
+  settings.jointTransmissions.fourBarLinkages.push_back(linkage);
+  WbcBaseAccess wbc(interface_, info_, settings);
+
+  matrix3_t T;
+  T << 1.0, 0.0, 0.0,
+       0.0, 1.0, -1.0,
+       0.0, 0.0, 1.0;
+  const Task limits = wbc.formulateTorqueLimitsTask();
+  ASSERT_EQ(limits.d_.rows(), 6);
+  EXPECT_LT((limits.d_.topRightCorner(3, 3) - T).norm(), 1e-12);
+  EXPECT_LT((limits.d_.bottomRightCorner(3, 3) + T).norm(), 1e-12);
+
+  // Torque rate limits of actuators: 10 Nm per solution
+  const vector3_t previousTorques(0.0, 5.0, 5.0);
+  wbc.setSolution(1.0, previousTorques);
+  const Task rateLimits = wbc.formulateTorqueRateLimitsTask(1.002);
+  const auto satisfied = [&](const vector3_t& torques)
+  {
+    vector_t x = vector_t::Zero(rateLimits.d_.cols());
+    x.tail(3) = torques;
+    return ((rateLimits.d_ * x - rateLimits.f_).array() <= 1e-9).all();
+  };
+  // Both joints +8 Nm: actuators change by 0 and 8 Nm
+  EXPECT_TRUE(satisfied(previousTorques + vector3_t(0.0, 8.0, 8.0)));
+  // Thigh +8 Nm, knee -8 Nm: joints change by 8 Nm only, first actuator by 16 Nm
+  EXPECT_FALSE(satisfied(previousTorques + vector3_t(0.0, 8.0, -8.0)));
+
+  // Unknown joint
+  settings.jointTransmissions.fourBarLinkages[0].secondJoint = "unknown_joint";
+  EXPECT_THROW(WbcBaseAccess(interface_, info_, settings), std::invalid_argument);
+}
+
+TEST(JointTransmissionsSettingsTest, requiredInWbcSettings)
+{
+  const std::string path = (std::filesystem::temp_directory_path() / "wbc_transmissions_test.info").string();
+  std::ofstream file(path);
+  file << "wbc_base_settings\n{\n  worldLinkName world\n  baseLinkName trunk_link\n"
+       << "  endEffectorThreeDofNames\n  {\n    [0] foot_link\n  }\n  endEffectorSixDofNames\n  {\n  }\n"
+       << "  contactSphereRadiuses\n  {\n    [0] 0.0\n  }\n  useTorqueLimitsTask false\n"
+       << "  desiredFrequency 500.0\n}\n";
+  file.close();
+  EXPECT_THROW(loadWbcBaseSettings(path, "wbc_base_settings", false), std::invalid_argument);
 }

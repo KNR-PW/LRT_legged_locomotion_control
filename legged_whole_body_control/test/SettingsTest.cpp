@@ -104,6 +104,15 @@ TEST(WbcBaseSettingsTest, loader)
   const scalar_t trueWbcDesiredFrequency = 100.0;
   EXPECT_TRUE(std::abs(settings.desiredFrequency 
     - trueWbcDesiredFrequency) < eps);
+
+  ASSERT_EQ(settings.jointTransmissions.simpleTransmissions.size(), 1u);
+  EXPECT_EQ(settings.jointTransmissions.simpleTransmissions[0].joint, "RFT_joint");
+  EXPECT_NEAR(settings.jointTransmissions.simpleTransmissions[0].reduction, 2.0, eps);
+  EXPECT_TRUE(settings.jointTransmissions.differentialTransmissions.empty());
+  ASSERT_EQ(settings.jointTransmissions.fourBarLinkages.size(), 1u);
+  EXPECT_EQ(settings.jointTransmissions.fourBarLinkages[0].firstJoint, "RFH_joint");
+  EXPECT_EQ(settings.jointTransmissions.fourBarLinkages[0].secondJoint, "RFK_joint");
+  EXPECT_NEAR(settings.jointTransmissions.fourBarLinkages[0].secondJointReduction, -1.0, eps);
 }
 
 TEST(WeightedWbcSettingsTest, loader)

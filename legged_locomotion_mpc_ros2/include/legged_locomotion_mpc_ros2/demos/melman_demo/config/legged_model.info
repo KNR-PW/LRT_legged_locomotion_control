@@ -605,3 +605,20 @@ normal_orientation_soft_constraint_settings
 {
   mu 0.01
 }
+
+; Transmissions between joints and actuators (ros2_control transmission_interface), required, empty lists:
+; every joint is driven directly by its actuator (see legged_locomotion_mpc_ros2/config/legged_model.info)
+joint_transmissions
+{
+  simpleTransmissions
+  {
+  }
+
+  differentialTransmissions
+  {
+  }
+
+  fourBarLinkages
+  {
+  }
+}

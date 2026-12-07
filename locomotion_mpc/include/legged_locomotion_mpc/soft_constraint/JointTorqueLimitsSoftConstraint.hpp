@@ -34,6 +34,10 @@
 
 namespace legged_locomotion_mpc
 {
+  /**
+   * Soft limits of actuator torques: -scale tau_max <= T tau <= scale tau_max, tau: approximated joint torques,
+   * T: joint to actuator torque map of the transmissions (identity without transmissions)
+   */
   class JointTorqueLimitsSoftConstraint final: public ocs2::StateInputCost
   {
     public:
@@ -51,8 +55,16 @@ namespace legged_locomotion_mpc
         ocs2::scalar_t torqueLimitScale = 1.0;
       };
     
+      /**
+       * @param [in] info: floating base model info
+       * @param [in] nominalTorques: nominal joint torques (offset of the cost)
+       * @param [in] torqueLimits: actuator torque limits (URDF effort limits, actuator i has the index of joint i)
+       * @param [in] jointToActuatorTorqueMap: tau_a = T tau_j (JointTransmissions::getJointToActuatorEffortMap())
+       * @param [in] settings: settings
+       */
       JointTorqueLimitsSoftConstraint(floating_base_model::FloatingBaseModelInfo info,
-        ocs2::vector_t nominalTorques, ocs2::vector_t torqueLimits, Settings settings);
+        ocs2::vector_t nominalTorques, ocs2::vector_t torqueLimits,
+        ocs2::matrix_t jointToActuatorTorqueMap, Settings settings);
 
       ~JointTorqueLimitsSoftConstraint() override = default;
 
@@ -78,6 +90,8 @@ namespace legged_locomotion_mpc
       std::unique_ptr<ocs2::RelaxedBarrierPenalty> torqueRelaxedBarrierPenaltyPtr_;
 
       const ocs2::vector_t torqueLimits_;
+
+      const ocs2::matrix_t jointToActuatorTorqueMap_;
       
       ocs2::scalar_t nominalTorqueOffset_;
     };

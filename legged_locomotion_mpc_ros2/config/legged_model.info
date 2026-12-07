@@ -608,3 +608,88 @@ swing_planner_dynamic_settings
     [3] 1.0
   }
 }
+
+;
+; Transmissions between joints and actuators (ros2_control transmission_interface), required, empty lists:
+; every joint is driven directly by its actuator. Actuator i has the index of joint i (first actuator of a two joint
+; transmission: first joint). Actuators are taken at the outputs of their gearboxes (n_a tau_a, dq_a / n_a), so URDF
+; effort and velocity limits of joint i (joint side) are limits of actuator i, torque weights of joint i are weights
+; of actuator i, and actuator reductions (n_a, simple reduction) do not change the optimization. Used for torques
+; (tau_out = T tau_j) and velocities (dq_out = T^-T dq_j, conservation of energy), positions stay in joint space.
+; Reductions: finite, not zero, sign is the direction.
+;   simple:           tau_j = n tau_a, dq_j = dq_a / n
+;   differential:     tau_j1 = n_j1 (n_a1 tau_a1 + n_a2 tau_a2), tau_j2 = n_j2 (n_a1 tau_a1 - n_a2 tau_a2)
+;   four bar linkage: tau_j1 = n_j1 n_a1 tau_a1 + n_a2 tau_a2, tau_j2 = n_j2 n_a2 tau_a2
+; Meldog: every actuator has a 9.81 gearbox, hip and knee of every leg are driven by a four bar linkage with
+; reductions 1.0 (knee actuator turns the shank relative to the trunk): at the gearbox outputs
+; tau_out1 = tau_H - tau_K, tau_out2 = tau_K, dq_out1 = dq_H, dq_out2 = dq_H + dq_K
+joint_transmissions
+{
+  simpleTransmissions
+  {
+    [0]
+    {
+      joint     LFT_joint
+      reduction 9.81                  ; actuator gearbox
+    }
+    [1]
+    {
+      joint     LRT_joint
+      reduction 9.81                  ; actuator gearbox
+    }
+    [2]
+    {
+      joint     RFT_joint
+      reduction 9.81                  ; actuator gearbox
+    }
+    [3]
+    {
+      joint     RRT_joint
+      reduction 9.81                  ; actuator gearbox
+    }
+  }
+
+  differentialTransmissions
+  {
+  }
+
+  fourBarLinkages
+  {
+    [0]
+    {
+      firstJoint              LFH_joint
+      secondJoint             LFK_joint
+      firstJointReduction     1.0     ; n_j1, linkage
+      secondJointReduction    1.0     ; n_j2, linkage (+1: open belt, equal pulleys)
+      firstActuatorReduction  9.81    ; n_a1, actuator gearbox
+      secondActuatorReduction 9.81    ; n_a2, actuator gearbox
+    }
+    [1]
+    {
+      firstJoint              LRH_joint
+      secondJoint             LRK_joint
+      firstJointReduction     1.0     ; n_j1, linkage
+      secondJointReduction    1.0     ; n_j2, linkage (+1: open belt, equal pulleys)
+      firstActuatorReduction  9.81    ; n_a1, actuator gearbox
+      secondActuatorReduction 9.81    ; n_a2, actuator gearbox
+    }
+    [2]
+    {
+      firstJoint              RFH_joint
+      secondJoint             RFK_joint
+      firstJointReduction     1.0     ; n_j1, linkage
+      secondJointReduction    1.0     ; n_j2, linkage (+1: open belt, equal pulleys)
+      firstActuatorReduction  9.81    ; n_a1, actuator gearbox
+      secondActuatorReduction 9.81    ; n_a2, actuator gearbox
+    }
+    [3]
+    {
+      firstJoint              RRH_joint
+      secondJoint             RRK_joint
+      firstJointReduction     1.0     ; n_j1, linkage
+      secondJointReduction    1.0     ; n_j2, linkage (+1: open belt, equal pulleys)
+      firstActuatorReduction  9.81    ; n_a1, actuator gearbox
+      secondActuatorReduction 9.81    ; n_a2, actuator gearbox
+    }
+  }
+}

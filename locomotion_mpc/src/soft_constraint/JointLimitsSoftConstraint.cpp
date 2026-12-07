@@ -22,11 +22,13 @@ namespace legged_locomotion_mpc
     vector_t jointPositionLowerLimits, 
     vector_t jointNominalVelocities, 
     vector_t jointVelocityLimits, 
+    matrix_t jointToActuatorVelocityMap,
     JointLimitsSoftConstraint::Settings settings):
       StateInputCost(),
       jointPositionLowerLimits_(std::move(jointPositionLowerLimits)), 
       jointPositionUpperLimits_(std::move(jointPositionUpperLimits)),
       jointVelocityLimits_(std::move(jointVelocityLimits)),
+      jointToActuatorVelocityMap_(std::move(jointToActuatorVelocityMap)),
       info_(std::move(info)),
       jointRelaxedBarrierPenaltyPtr_(new RelaxedBarrierPenalty(settings.barrierSettings)) 
   {
@@ -50,6 +52,11 @@ namespace legged_locomotion_mpc
     {
       throw std::invalid_argument("[JointLimitsSoftConstraint]: Wrong size of velocity limits!");
     }
+    if(jointToActuatorVelocityMap_.rows() != info_.actuatedDofNum
+      || jointToActuatorVelocityMap_.cols() != info_.actuatedDofNum)
+    {
+      throw std::invalid_argument("[JointLimitsSoftConstraint]: Wrong size of joint to actuator velocity map!");
+    }
 
     /**
      * Get offset
@@ -62,8 +69,9 @@ namespace legged_locomotion_mpc
 
     const vector_t upperBoundJointPositionOffset = jointPositionUpperLimits_ - jointNominalPositions;
     const vector_t lowerBoundJointPositionOffset = jointNominalPositions - jointPositionLowerLimits_;
-    const vector_t upperBoundJointVelocitiesOffset = jointVelocityLimits_ - jointNominalVelocities;
-    const vector_t lowerBoundJointVelocitiesOffset = jointVelocityLimits_ + jointNominalVelocities;
+    const vector_t nominalActuatorVelocities = jointToActuatorVelocityMap_ * jointNominalVelocities;
+    const vector_t upperBoundJointVelocitiesOffset = jointVelocityLimits_ - nominalActuatorVelocities;
+    const vector_t lowerBoundJointVelocitiesOffset = jointVelocityLimits_ + nominalActuatorVelocities;
 
     jointPositionVelocityOffset_ = -1.0 * (upperBoundJointPositionOffset.unaryExpr([&](scalar_t hi) 
       {
@@ -96,7 +104,9 @@ namespace legged_locomotion_mpc
     const PreComputation& preComp) const
   {
     const auto jointPositions = access_helper_functions::getJointPositions(state, info_);
-    const auto jointVelocities = access_helper_functions::getJointVelocities(input, info_);
+    // Actuator velocities
+    const vector_t jointVelocities = jointToActuatorVelocityMap_
+      * access_helper_functions::getJointVelocities(input, info_);
     const vector_t upperBoundJointPositionOffset = jointPositionUpperLimits_ - jointPositions;
     const vector_t lowerBoundJointPositionOffset = jointPositions - jointPositionLowerLimits_;
     const vector_t upperBoundJointVelocitiesOffset = jointVelocityLimits_ - jointVelocities;
@@ -124,7 +134,9 @@ namespace legged_locomotion_mpc
     const TargetTrajectories& targetTrajectories, const PreComputation& preComp) const
   {
     const auto jointPositions = access_helper_functions::getJointPositions(state, info_);
-    const auto jointVelocities = access_helper_functions::getJointVelocities(input, info_);
+    // Actuator velocities
+    const vector_t jointVelocities = jointToActuatorVelocityMap_
+      * access_helper_functions::getJointVelocities(input, info_);
     const vector_t upperBoundJointPositionOffset = jointPositionUpperLimits_ - jointPositions;
     const vector_t lowerBoundJointPositionOffset = jointPositions - jointPositionLowerLimits_;
     const vector_t upperBoundJointVelocitiesOffset = jointVelocityLimits_ - jointVelocities;
@@ -189,7 +201,8 @@ namespace legged_locomotion_mpc
     const size_t forceSize = 3 * info_.numThreeDofContacts + 6 * info_.numSixDofContacts;
 
     cost.dfdx.block(12, 0, info_.actuatedDofNum, 1) = penaltyDerivativesState;
-    cost.dfdu.block(forceSize, 0, info_.actuatedDofNum, 1) = penaltyDerivativesInput;
+    cost.dfdu.block(forceSize, 0, info_.actuatedDofNum, 1).noalias() =
+      jointToActuatorVelocityMap_.transpose() * penaltyDerivativesInput;
 
     cost.dfdxx = matrix_t::Zero(info_.stateDim, info_.stateDim);
     cost.dfduu = matrix_t::Zero(info_.inputDim, info_.inputDim);
@@ -198,8 +211,9 @@ namespace legged_locomotion_mpc
     cost.dfdxx.block(12, 12, info_.actuatedDofNum, info_.actuatedDofNum).diagonal() = 
       penaltySecondDerivativesState;
 
-    cost.dfduu.block(forceSize, forceSize, info_.actuatedDofNum, 
-      info_.actuatedDofNum).diagonal() = penaltySecondDerivativesInput;
+    cost.dfduu.block(forceSize, forceSize, info_.actuatedDofNum, info_.actuatedDofNum).noalias() =
+      jointToActuatorVelocityMap_.transpose() * penaltySecondDerivativesInput.asDiagonal()
+      * jointToActuatorVelocityMap_;
 
     return cost;
   }
@@ -212,6 +226,7 @@ namespace legged_locomotion_mpc
     jointPositionLowerLimits_(rhs.jointPositionLowerLimits_),
     jointPositionUpperLimits_(rhs.jointPositionUpperLimits_),
     jointVelocityLimits_(rhs.jointVelocityLimits_),
+    jointToActuatorVelocityMap_(rhs.jointToActuatorVelocityMap_),
     jointRelaxedBarrierPenaltyPtr_(rhs.jointRelaxedBarrierPenaltyPtr_->clone()),
     jointPositionVelocityOffset_(rhs.jointPositionVelocityOffset_) {}
 

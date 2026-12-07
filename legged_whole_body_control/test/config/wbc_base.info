@@ -232,3 +232,32 @@ wbc_base_settings
 
   desiredFrequency 100.0
 }
+
+joint_transmissions
+{
+  simpleTransmissions
+  {
+    [0]
+    {
+      joint     RFT_joint
+      reduction 2.0
+    }
+  }
+
+  differentialTransmissions
+  {
+  }
+
+  fourBarLinkages
+  {
+    [0]
+    {
+      firstJoint              RFH_joint
+      secondJoint             RFK_joint
+      firstJointReduction     1.0
+      secondJointReduction    -1.0
+      firstActuatorReduction  1.0
+      secondActuatorReduction 1.0
+    }
+  }
+}

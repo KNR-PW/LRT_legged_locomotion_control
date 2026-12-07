@@ -30,7 +30,9 @@
 namespace legged_locomotion_mpc
 {
   /**
-   * Constraint that satisfies joint position and velocity limits (not torques)
+   * Constraint that satisfies joint position and actuator velocity limits (not torques). Actuator velocities are
+   * V dq, dq: joint velocities, V: joint to actuator velocity map of the transmissions (identity without
+   * transmissions). Positions are limited in joint space.
    */
   class JointLimitsSoftConstraint final: public ocs2::StateInputCost 
   {
@@ -48,7 +50,9 @@ namespace legged_locomotion_mpc
        * @param [in] jointPositionUpperLimits: Maximum joint positions.
        * @param [in] jointPositionLowerLimits: Minimum joint positions.
        * @param [in] jointNominalVelocities: Nominal joint velocities.
-       * @param [in] jointVelocityLimits: Maximum joint velocities.
+       * @param [in] jointVelocityLimits: Maximum actuator velocities (URDF velocity limits, actuator i has the
+       * index of joint i).
+       * @param [in] jointToActuatorVelocityMap: dq_a = V dq_j (JointTransmissions::getJointToActuatorVelocityMap())
        * @param [in] settings: Relaxed barrier penalty settings 
        * 
        */
@@ -58,6 +62,7 @@ namespace legged_locomotion_mpc
         ocs2::vector_t jointPositionLowerLimits,
         ocs2::vector_t jointNominalVelocities,
         ocs2::vector_t jointVelocityLimits,
+        ocs2::matrix_t jointToActuatorVelocityMap,
         Settings settings);
 
       ~JointLimitsSoftConstraint() override = default;
@@ -82,6 +87,7 @@ namespace legged_locomotion_mpc
       const ocs2::vector_t jointPositionUpperLimits_;
       const ocs2::vector_t jointPositionLowerLimits_;
       const ocs2::vector_t jointVelocityLimits_;
+      const ocs2::matrix_t jointToActuatorVelocityMap_;
 
       std::unique_ptr<ocs2::RelaxedBarrierPenalty> jointRelaxedBarrierPenaltyPtr_;
       

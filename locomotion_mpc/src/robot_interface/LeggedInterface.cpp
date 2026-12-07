@@ -9,6 +9,7 @@
 #include <ocs2_ddp/ContinuousTimeLqr.h>
 
 #include <floating_base_model/FactoryFunctions.hpp>
+#include <floating_base_model/JointTransmissions.hpp>
 
 #include <legged_locomotion_mpc/cost/JointTorqueCost.hpp>
 #include <legged_locomotion_mpc/cost/TerminalTrackingCost.hpp>
@@ -398,7 +399,11 @@ namespace legged_locomotion_mpc
     const bool recompileLibrariesCppAd = modelSettings_.recompileLibrariesCppAd;
     const std::string modelFolderCppAd = modelSettings_.modelFolderCppAd;
 
-
+    // Joint to actuator maps of transmissions (required field, empty lists: actuators = joints). Torques and
+    // velocities are weighted and limited for actuators, URDF limits of joint i are limits of actuator i
+    const floating_base_model::JointTransmissions jointTransmissions(
+      floating_base_model::getActuatedJointNames(pinocchioInterfacePtr_->getModel()),
+      floating_base_model::loadJointTransmissionsSettings(modelFile, "joint_transmissions", verbose));
 
     // Get optimal, weight compensating input
     const size_t endEffectorNum = floatingBaseModelInfo_.numThreeDofContacts 
@@ -447,7 +452,7 @@ namespace legged_locomotion_mpc
         model, "joint_torque_weights", verbose);
 
       auto jointTorqueCost = std::make_unique<JointTorqueCost>(floatingBaseModelInfo_, 
-        jointWeights);
+        jointWeights, jointTransmissions.getJointToActuatorEffortMap());
       
       optimalProblem_.costPtr->add("JointTorqueCost", std::move(jointTorqueCost));
     }
@@ -584,7 +589,8 @@ namespace legged_locomotion_mpc
 
       auto jointLimitsSoftConstraint = std::make_unique<JointLimitsSoftConstraint>(
         floatingBaseModelInfo_, jointNomialPositions, jointMaxPositions, jointMinPositions, 
-        jointNominalVelocities, jointMaxVelocity, jointLimitsSettings);
+        jointNominalVelocities, jointMaxVelocity, jointTransmissions.getJointToActuatorVelocityMap(),
+        jointLimitsSettings);
 
       optimalProblem_.softConstraintPtr->add("JointLimitsSoftConstraint", 
         std::move(jointLimitsSoftConstraint));
@@ -605,7 +611,8 @@ namespace legged_locomotion_mpc
           "joint_torque_limits_soft_constraint_settings", verbose);
 
       auto jointTorqueLimitsSoftConstraint = std::make_unique<JointTorqueLimitsSoftConstraint>(
-        floatingBaseModelInfo_, nominalTorques, jointMaxTorque, jointTorqueLimitsSettings);
+        floatingBaseModelInfo_, nominalTorques, jointMaxTorque, jointTransmissions.getJointToActuatorEffortMap(),
+        jointTorqueLimitsSettings);
 
       optimalProblem_.softConstraintPtr->add("JointTorqueLimitsSoftConstraint", 
         std::move(jointTorqueLimitsSoftConstraint));

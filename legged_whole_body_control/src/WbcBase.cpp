@@ -99,6 +99,13 @@ namespace legged_whole_body_control
     jointActuationMatrix_.block(6, 0, info_.actuatedDofNum, info_.actuatedDofNum).setIdentity();
 
     const auto& model = pinocchioInterfaceMeasured_.getModel();
+
+    jointToActuatorTorqueMap_ = JointTransmissions(getActuatedJointNames(model),
+      settings_.jointTransmissions).getJointToActuatorEffortMap();
+    if(static_cast<size_t>(jointToActuatorTorqueMap_.rows()) != info_.actuatedDofNum)
+    {
+      throw std::invalid_argument("[WbcBase]: Number of actuated joints of the model and model info differ!");
+    }
     if(!model.existFrame(settings_.baseLinkName))
     {
       throw std::invalid_argument("[WbcBase]: Base link " + settings_.baseLinkName + " not found in the model!");
@@ -477,14 +484,15 @@ namespace legged_whole_body_control
   /******************************************************************************************************/
   Task WbcBase::formulateTorqueLimitsTask() const
   {
-    matrix_t i = matrix_t::Identity(info_.actuatedDofNum, info_.actuatedDofNum);
+    // Limits of actuator torques T tau
+    const matrix_t& T = jointToActuatorTorqueMap_;
 
     matrix_t d(2 * info_.actuatedDofNum, numberOfDecisionVariables_);
     d.setZero();
     const size_t startIndex = info_.generalizedCoordinatesNum + 3 * info_.numThreeDofContacts + 6 * info_.numSixDofContacts;
-    d.block(0, startIndex, info_.actuatedDofNum, info_.actuatedDofNum) = i;
+    d.block(0, startIndex, info_.actuatedDofNum, info_.actuatedDofNum) = T;
     d.block(info_.actuatedDofNum, startIndex, info_.actuatedDofNum, 
-      info_.actuatedDofNum) = -i;
+      info_.actuatedDofNum) = -T;
 
     const auto& model = pinocchioInterfaceDesired_.getModel();
 #if PINOCCHIO_VERSION_AT_LEAST(4, 0, 0)
@@ -495,7 +503,7 @@ namespace legged_whole_body_control
     const vector_t jointMinTorque = -jointMaxTorque;
 #endif
 
-    // tau <= scale * tau_max, -tau <= -scale * tau_min
+    // T tau <= scale * tau_max, -T tau <= -scale * tau_min (actuator limits)
     const scalar_t scale = settings_.torqueLimitsSettings.torqueLimitScale;
     vector_t f(2 * info_.actuatedDofNum);
     f << scale * jointMaxTorque, -scale * jointMinTorque;
@@ -879,16 +887,16 @@ namespace legged_whole_body_control
     // one period: repeated observation times do not allow bigger changes. Unsolved problems keep the
     // previous command, so the allowed change grows with time and the problem becomes feasible again
     // (with the change of one period only, it stayed infeasible until the deactivation of WBC).
-    // tau <= tau_prev + max_change, -tau <= -(tau_prev - max_change). Previous solution satisfies the
-    // torque limits, so both constraints together are always feasible
+    // Actuator torques: T tau <= T tau_prev + max_change, -T tau <= -(T tau_prev - max_change). Previous
+    // solution satisfies the torque limits, so both constraints together are always feasible
     const scalar_t maximumChange = maximumTorqueRate * std::max(period, time - solutionTime_);
     const size_t startIndex = info_.generalizedCoordinatesNum + 3 * info_.numThreeDofContacts + 6 * info_.numSixDofContacts;
-    const vector_t previousTorques = currentResult_.tail(info_.actuatedDofNum);
+    const matrix_t& T = jointToActuatorTorqueMap_;
+    const vector_t previousTorques = T * currentResult_.tail(info_.actuatedDofNum);
 
     matrix_t d = matrix_t::Zero(2 * info_.actuatedDofNum, numberOfDecisionVariables_);
-    d.block(0, startIndex, info_.actuatedDofNum, info_.actuatedDofNum).setIdentity();
-    d.block(info_.actuatedDofNum, startIndex, info_.actuatedDofNum, info_.actuatedDofNum) =
-      -matrix_t::Identity(info_.actuatedDofNum, info_.actuatedDofNum);
+    d.block(0, startIndex, info_.actuatedDofNum, info_.actuatedDofNum) = T;
+    d.block(info_.actuatedDofNum, startIndex, info_.actuatedDofNum, info_.actuatedDofNum) = -T;
 
     vector_t f(2 * info_.actuatedDofNum);
     f << previousTorques.array() + maximumChange, -(previousTorques.array() - maximumChange);
@@ -916,11 +924,12 @@ namespace legged_whole_body_control
       return Task(numberOfDecisionVariables_);
     }
 
-    // [0 0 I] x = tau_prev
+    // Actuator torques: [0 0 T] x = T tau_prev
+    const matrix_t& T = jointToActuatorTorqueMap_;
     matrix_t a = matrix_t::Zero(info_.actuatedDofNum, numberOfDecisionVariables_);
     const size_t startIndex = info_.generalizedCoordinatesNum + 3 * info_.numThreeDofContacts + 6 * info_.numSixDofContacts;
-    a.block(0, startIndex, info_.actuatedDofNum, info_.actuatedDofNum).setIdentity();
-    vector_t b = currentResult_.tail(info_.actuatedDofNum);
+    a.block(0, startIndex, info_.actuatedDofNum, info_.actuatedDofNum) = T;
+    vector_t b = T * currentResult_.tail(info_.actuatedDofNum);
 
     return Task(std::move(a), std::move(b), matrix_t(), vector_t());
   }
@@ -930,10 +939,10 @@ namespace legged_whole_body_control
   /******************************************************************************************************/
   Task WbcBase::formulateTorqueRegularizationTask() const
   {
-    // Minimizes joint torques: [0 0 I] x = 0
+    // Minimizes actuator torques: [0 0 T] x = 0
     matrix_t a = matrix_t::Zero(info_.actuatedDofNum, numberOfDecisionVariables_);
     const size_t startIndex = info_.generalizedCoordinatesNum + 3 * info_.numThreeDofContacts + 6 * info_.numSixDofContacts;
-    a.block(0, startIndex, info_.actuatedDofNum, info_.actuatedDofNum).setIdentity();
+    a.block(0, startIndex, info_.actuatedDofNum, info_.actuatedDofNum) = jointToActuatorTorqueMap_;
 
     vector_t b = vector_t::Zero(info_.actuatedDofNum);
 
@@ -1202,6 +1211,9 @@ namespace legged_whole_body_control
       std::cerr << " #### =============================================================================" <<
       std::endl;
     }
+
+    // Required top level field (empty lists: actuators = joints), same format as in the MPC model file
+    settings.jointTransmissions = loadJointTransmissionsSettings(filename, "joint_transmissions", verbose);
 
     return settings;
   }
