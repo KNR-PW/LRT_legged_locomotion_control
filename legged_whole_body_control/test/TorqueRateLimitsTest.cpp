@@ -550,8 +550,9 @@ TEST(JointTransmissionsSettingsTest, requiredInWbcSettings)
   std::ofstream file(path);
   file << "wbc_base_settings\n{\n  worldLinkName world\n  baseLinkName trunk_link\n"
        << "  endEffectorThreeDofNames\n  {\n    [0] foot_link\n  }\n  endEffectorSixDofNames\n  {\n  }\n"
-       << "  contactSphereRadiuses\n  {\n    [0] 0.0\n  }\n  useTorqueLimitsTask false\n"
-       << "  desiredFrequency 500.0\n}\n";
+       << "  contactSphereRadiuses\n  {\n    [0] 0.0\n  }\n"
+       << "  useBaseTrackingTask false\n  useEndEffectorsTrackingTask false\n  useFrictionConeTask false\n"
+       << "  useTorqueLimitsTask false\n  desiredFrequency 500.0\n}\n";
   file.close();
   EXPECT_THROW(loadWbcBaseSettings(path, "wbc_base_settings", false), std::invalid_argument);
 }

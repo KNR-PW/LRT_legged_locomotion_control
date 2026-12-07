@@ -160,13 +160,14 @@ TEST(PinocchioForwardEndEffectorKinematicsCppAdTest, getAngularVelocity)
     pinocchio::updateFramePlacements(trueModel, trueData);
     const auto velocities = forwardKinematics.getAngularVelocity(state, input);
 
-    for(size_t j = modelInfo.numThreeDofContacts; 
-      j < modelInfo.endEffectorFrameIndices.size(); ++j)
+    // Angular velocities of all end effectors (3 DoF ones too, rolling of spherical feet)
+    ASSERT_EQ(velocities.size(), modelInfo.endEffectorFrameIndices.size());
+    for(size_t j = 0; j < modelInfo.endEffectorFrameIndices.size(); ++j)
     {
       const auto frameIndex = modelInfo.endEffectorFrameIndices[j];
       const vector3_t trueVelocity = pinocchio::getFrameVelocity(trueModel, trueData, frameIndex, 
         pinocchio::ReferenceFrame::LOCAL_WORLD_ALIGNED).angular();
-      EXPECT_TRUE((trueVelocity - velocities[j - modelInfo.numThreeDofContacts]).norm() < tolerance);
+      EXPECT_TRUE((trueVelocity - velocities[j]).norm() < tolerance) << "end effector " << j;
     }
   }
 }

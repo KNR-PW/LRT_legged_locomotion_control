@@ -103,16 +103,22 @@ TEST(AccessHelperFunctions, InputConst)
   ASSERT_TRUE(forceLRFLink == Eigen::Vector3d(12.0, 13.0, 14.0));
 
 
+#ifndef NDEBUG
+  // 3 DoF contacts have no torques: assert (disabled in Release builds)
   EXPECT_EXIT(getContactTorques(input, 0, info), ::testing::KilledBySignal(SIGABRT), ".*");
   EXPECT_EXIT(getContactTorques(input, 1, info), ::testing::KilledBySignal(SIGABRT), ".*");
+#endif
 
   const Eigen::Vector3d torqueLFFLink = getContactTorques(input, 2, info);
   const Eigen::Vector3d torqueLRFLink = getContactTorques(input, 3, info);
   ASSERT_TRUE(torqueLFFLink == Eigen::Vector3d(9.0, 10.0, 11.0));
   ASSERT_TRUE(torqueLRFLink == Eigen::Vector3d(15.0, 16.0, 17.0));
 
+#ifndef NDEBUG
+  // 3 DoF contacts have no torques: assert (disabled in Release builds)
   EXPECT_EXIT(getContactWrenches(input, 0, info), ::testing::KilledBySignal(SIGABRT), ".*");
   EXPECT_EXIT(getContactWrenches(input, 1, info), ::testing::KilledBySignal(SIGABRT), ".*");
+#endif
 
   const Eigen::Vector<scalar_t, 6> wrenchLFFLink = getContactWrenches(input, 2, info);
   const Eigen::Vector<scalar_t, 6> wrenchLRFLink = getContactWrenches(input, 3, info);
@@ -146,16 +152,22 @@ TEST(AccessHelperFunctions, InputNonConst)
   ASSERT_TRUE(forceLRFLink == Eigen::Vector3d(12.0, 13.0, 14.0));
 
 
+#ifndef NDEBUG
+  // 3 DoF contacts have no torques: assert (disabled in Release builds)
   EXPECT_EXIT(getContactTorques(input, 0, info), ::testing::KilledBySignal(SIGABRT), ".*");
   EXPECT_EXIT(getContactTorques(input, 1, info), ::testing::KilledBySignal(SIGABRT), ".*");
+#endif
 
   Eigen::Vector3d torqueLFFLink = getContactTorques(input, 2, info);
   Eigen::Vector3d torqueLRFLink = getContactTorques(input, 3, info);
   ASSERT_TRUE(torqueLFFLink == Eigen::Vector3d(9.0, 10.0, 11.0));
   ASSERT_TRUE(torqueLRFLink == Eigen::Vector3d(15.0, 16.0, 17.0));
 
+#ifndef NDEBUG
+  // 3 DoF contacts have no torques: assert (disabled in Release builds)
   EXPECT_EXIT(getContactWrenches(input, 0, info), ::testing::KilledBySignal(SIGABRT), ".*");
   EXPECT_EXIT(getContactWrenches(input, 1, info), ::testing::KilledBySignal(SIGABRT), ".*");
+#endif
 
   Eigen::Vector<scalar_t, 6> wrenchLFFLink = getContactWrenches(input, 2, info);
   Eigen::Vector<scalar_t, 6> wrenchLRFLink = getContactWrenches(input, 3, info);
