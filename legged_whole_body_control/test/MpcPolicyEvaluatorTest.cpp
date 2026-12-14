@@ -94,6 +94,11 @@ TEST(MpcPolicyEvaluatorTest, evaluation)
   ASSERT_EQ(timesToTouchdown.size(), endEffectorNum);
   EXPECT_EQ(timesToTouchdown[0], std::numeric_limits<scalar_t>::infinity());
   EXPECT_EQ(timesToTouchdown[1], std::numeric_limits<scalar_t>::infinity());
+  std::vector<scalar_t> timesToLiftOff;
+  evaluator.getTimesToLiftOff(1.1, timesToLiftOff);
+  ASSERT_EQ(timesToLiftOff.size(), endEffectorNum);
+  EXPECT_EQ(timesToLiftOff[0], std::numeric_limits<scalar_t>::infinity());
+  EXPECT_NEAR(timesToLiftOff[1], 0.05, 1e-9);
 
   // Normals of the last time point not later than time, first point before the policy
   EXPECT_NEAR(evaluator.getTerrainNormals(1.15)[1].y(), 0.1, 1e-12);

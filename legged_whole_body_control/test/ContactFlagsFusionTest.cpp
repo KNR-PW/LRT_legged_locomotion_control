@@ -44,6 +44,27 @@ TEST(ComputeTimesToTouchdownTest, schedule)
   EXPECT_EQ(timesToTouchdown[0], infinity);
 }
 
+TEST(ComputeTimesToLiftOffTest, schedule)
+{
+  // Both in contact until 0.5, end effector 0 in swing between 0.5 and 1.0, then both in contact
+  const std::vector<scalar_t> eventTimes = {0.5, 1.0};
+  const std::vector<size_t> modeSequence = {0b11, 0b10, 0b11};
+  std::vector<scalar_t> timesToLiftOff;
+
+  computeTimesToLiftOff(eventTimes, modeSequence, 0.2, 2, timesToLiftOff);
+  ASSERT_EQ(timesToLiftOff.size(), 2u);
+  EXPECT_NEAR(timesToLiftOff[0], 0.3, 1e-12);
+  EXPECT_EQ(timesToLiftOff[1], infinity);
+
+  // In swing, no lift off
+  computeTimesToLiftOff(eventTimes, modeSequence, 0.7, 2, timesToLiftOff);
+  EXPECT_EQ(timesToLiftOff[0], infinity);
+
+  // At the event time the previous mode (contact) is active: lift off now
+  computeTimesToLiftOff(eventTimes, modeSequence, 0.5, 2, timesToLiftOff);
+  EXPECT_NEAR(timesToLiftOff[0], 0.0, 1e-12);
+}
+
 TEST(ContactFlagsFusionTest, plannedStanceFollowsSensor)
 {
   ContactFlagsFusion fusion(2);

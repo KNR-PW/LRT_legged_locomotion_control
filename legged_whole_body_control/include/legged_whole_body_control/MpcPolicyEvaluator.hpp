@@ -104,6 +104,13 @@ namespace legged_whole_body_control
       void getTimesToTouchdown(ocs2::scalar_t time, std::vector<ocs2::scalar_t>& timesToTouchdown) const;
 
       /**
+       * Time from time to the next planned lift off of every end effector (from mode schedule),
+       * infinity if the end effector is in swing at time or there is no lift off in the policy.
+       * Policy has to be available.
+       */
+      void getTimesToLiftOff(ocs2::scalar_t time, std::vector<ocs2::scalar_t>& timesToLiftOff) const;
+
+      /**
        * Terrain normals of the last policy time point not later than time (first point if time
        * is before the policy). Policy has to be available.
        */

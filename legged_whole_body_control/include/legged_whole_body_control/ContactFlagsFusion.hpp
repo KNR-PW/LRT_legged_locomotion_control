@@ -69,6 +69,45 @@ namespace legged_whole_body_control
   }
 
   /**
+   * Time from time to the next planned lift off of every end effector.
+   * Mode modeSequence[k] is active between eventTimes[k - 1] and eventTimes[k], mode at
+   * event time is the previous one (as in ocs2::ModeSchedule::modeAtTime).
+   * @param [in] eventTimes: event times of mode schedule
+   * @param [in] modeSequence: modes of mode schedule (contact flags), eventTimes.size() + 1
+   * @param [in] time: query time
+   * @param [in] endEffectorNum: number of end effectors
+   * @param [out] timesToLiftOff: time to lift off [s], infinity if the end effector is in
+   * swing at time or there is no lift off in the schedule
+   */
+  inline void computeTimesToLiftOff(const std::vector<ocs2::scalar_t>& eventTimes,
+    const std::vector<size_t>& modeSequence, ocs2::scalar_t time, size_t endEffectorNum,
+    std::vector<ocs2::scalar_t>& timesToLiftOff)
+  {
+    assert(modeSequence.size() == eventTimes.size() + 1);
+
+    constexpr ocs2::scalar_t infinity = std::numeric_limits<ocs2::scalar_t>::infinity();
+    timesToLiftOff.assign(endEffectorNum, infinity);
+
+    const size_t currentIndex = static_cast<size_t>(
+      std::lower_bound(eventTimes.cbegin(), eventTimes.cend(), time) - eventTimes.cbegin());
+    const contact_flags_t currentFlags(modeSequence[currentIndex]);
+
+    for(size_t i = 0; i < endEffectorNum; ++i)
+    {
+      if(!currentFlags[i]) continue;
+
+      for(size_t k = currentIndex + 1; k < modeSequence.size(); ++k)
+      {
+        if(!contact_flags_t(modeSequence[k])[i])
+        {
+          timesToLiftOff[i] = eventTimes[k - 1] - time;
+          break;
+        }
+      }
+    }
+  }
+
+  /**
    * Contact flags for WBC from planned (MPC policy) and measured (contact sensors) contacts:
    *  - planned stance, measured contact: contact,
    *  - planned stance, no measured contact (late touchdown, slip): no contact, so the end effector

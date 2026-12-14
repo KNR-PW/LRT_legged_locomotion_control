@@ -269,6 +269,18 @@ namespace legged_whole_body_control
   /******************************************************************************************************/
   /******************************************************************************************************/
   /******************************************************************************************************/
+  void MpcPolicyEvaluator::getTimesToLiftOff(scalar_t time, std::vector<scalar_t>& timesToLiftOff) const
+  {
+    assert(hasPolicy_);
+
+    const auto& modeSchedule = mrt_.getPolicy().modeSchedule_;
+    computeTimesToLiftOff(modeSchedule.eventTimes, modeSchedule.modeSequence, time,
+      endEffectorNum_, timesToLiftOff);
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
   const std::vector<vector3_t>& MpcPolicyEvaluator::getTerrainNormals(scalar_t time) const
   {
     assert(hasPolicy_);
