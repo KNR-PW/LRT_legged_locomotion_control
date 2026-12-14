@@ -30,6 +30,10 @@
 
 #include <ocs2_core/Types.h>
 
+// Light parameter headers of the MPC (ocs2_core, Boost property tree), no pinocchio
+#include <legged_locomotion_mpc/locomotion/GaitParameters.hpp>
+#include <legged_locomotion_mpc/locomotion/SwingParameters.hpp>
+
 // Only the user of setTerrain() or reset() with terrain needs the full type (terrain_model/core/TerrainModel.hpp)
 namespace terrain_model
 {
@@ -59,8 +63,8 @@ namespace legged_locomotion_controller
    *  - a diverged MPC solution is solved again in the next step, not at once,
    *  - errors are exceptions and status flags, the caller decides what to do (the nodes deactivate).
    *
-   * The header depends only on Eigen and ocs2_core types (implementation is hidden), so it can be included
-   * without the compile flags of pinocchio and ocs2.
+   * The header depends only on Eigen, ocs2_core and the light gait and swing parameter headers of the MPC
+   * (implementation is hidden), so it can be included without pinocchio and its compile flags.
    *
    * Times are in seconds of the caller (e.g. simulation time), only their differences are used.
    * Joints are in the order of getJointNames(), end effectors in the order of getEndEffectorNames().
@@ -137,22 +141,18 @@ namespace legged_locomotion_controller
         bool mpcDiverged = false;
       };
 
-      /** Gait (as /gait_parameters) */
-      struct GaitParameters
-      {
-        ocs2::scalar_t steppingFrequency = 0.0;   // [Hz], 0.0: standing
-        ocs2::scalar_t swingRatio = 0.0;          // part of the period in swing, in [0, 1]
-        std::vector<ocs2::scalar_t> phaseOffsets; // of end effectors 1, 2, ... relative to end effector 0
-      };
+      /**
+       * Gait (as /gait_parameters): stepping frequency [Hz] (0.0: standing), swing ratio (part of the period
+       * in swing, in [0, 1]), phase offsets of end effectors 1, 2, ... relative to end effector 0
+       */
+      using GaitParameters = legged_locomotion_mpc::locomotion::GaitDynamicParameters;
 
-      /** Swing parameters (as /swing_parameters), one value per end effector */
-      struct SwingParameters
-      {
-        std::vector<ocs2::scalar_t> swingHeights;              // [m], not negative
-        std::vector<ocs2::scalar_t> phases;                    // midpoint of swing, in (0, 1)
-        std::vector<ocs2::scalar_t> tangentialProgresses;      // in [0, 1]
-        std::vector<ocs2::scalar_t> tangentialVelocityFactors; // not negative
-      };
+      /**
+       * Swing parameters (as /swing_parameters), one value per end effector: swing heights [m] (not negative),
+       * phases of the midpoint in (0, 1), tangential progresses in [0, 1], tangential velocity factors
+       * (not negative)
+       */
+      using SwingParameters = legged_locomotion_mpc::locomotion::SwingDynamicSettings;
 
       /** Performance of the last MPC solve */
       struct MpcPerformance

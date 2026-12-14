@@ -18,6 +18,7 @@
 #include <legged_locomotion_mpc/locomotion/SingleLegLogic.hpp>
 #include <legged_locomotion_mpc/locomotion/FootPhase.hpp>
 #include <legged_locomotion_mpc/locomotion/OverExtensionPenalty.hpp>
+#include <legged_locomotion_mpc/locomotion/SwingParameters.hpp>
 
 #include <terrain_model/core/ConvexTerrain.hpp>
 #include <terrain_model/core/TerrainModel.hpp>
@@ -33,76 +34,9 @@ namespace legged_locomotion_mpc
 
         using forwardKinematics = legged_locomotion_mpc::PinocchioForwardEndEffectorKinematicsCppAd;
 
-        struct StaticSettings 
-        {
-          /** Velocity at the start of swing */
-          ocs2::scalar_t liftOffVelocity = 0.0;
-
-          /** Velocity at the end of swing */
-          ocs2::scalar_t touchDownVelocity = 0.0;
-          
-          /**
-           * Proportional gain for returning to the planned swing trajectory along the terrain
-           * normal (used by NormalVelocityConstraint: nT (v - v_ref) + errorGain * nT (p - p_ref) = 0).
-           * 10-90%-rise_time ~= 2.2 / errorGain
-           * Alternatively can be measured as:
-           * (velocity feedback) / (tracking error) ([m/s] / [m])
-           * 0.0: position error along the normal is not corrected
-           */
-          ocs2::scalar_t errorGain = 0.0;
-          
-          /** Swing phases shorter than this time will be scaled down in height and velocity */ 
-          ocs2::scalar_t swingTimeScale = 0.15;
-
-          /** Desired sdf based clearance in the middle of the swing phase [m] */
-          ocs2::scalar_t sdfMidswingMargin = 0.0; 
-
-          /** Shrinkage of the convex terrain constrains in [m] */
-          ocs2::scalar_t terrainMargin = 0.0; 
-          
-          /** Factor in [0, 1] with which to take previous foothold into account */ 
-          ocs2::scalar_t previousFootholdFactor = 0.0;
-
-          /** Previous foothold is taken if the new reference is within this threshold. [m] */
-          ocs2::scalar_t previousFootholdDeadzone = 0.0;
-
-          /** Previous foothold is taken if the contact phase is starting withing this time. [s] */
-          ocs2::scalar_t previousFootholdTimeDeadzone = 0.0; 
-          
-          /** 
-           * Base and foot references generated for this amount of seconds
-           * after the horizon ends. 
-           */
-          ocs2::scalar_t referenceExtensionAfterHorizon = 0.2;
-
-          /** Limits the amount of additional swing height from terrain adaptation. */
-          ocs2::scalar_t maxSwingHeightAdaptation = 0.4;
-
-          /**
-           * Height of every end effector frame above the terrain when it is in contact [m],
-           * e.g. radius of a spherical foot with its frame in the center. Planned footholds are
-           * moved by it along the terrain normal. Required: one finite, not negative height for
-           * each end effector (3 DoF, then 6 DoF), 0.0 for end effector frames on the contact surface.
-           */
-          std::vector<ocs2::scalar_t> endEffectorHeightsAboveTerrain;
-        };
-
-        struct DynamicSettings
-        {
-          /** Maximum height of foots at midpoint of swing phase */
-          std::vector<ocs2::scalar_t> swingHeights;
-
-          /** Time progress for midpoints in the swing phase in [0, 1) */
-          std::vector<ocs2::scalar_t> phases;
-
-          /** Swing progress for midpoints in tangential direction in [0, 1] */
-          std::vector<ocs2::scalar_t> tangentialProgresses;
-
-          /** Tangantial velocity as a factor of the average velocity.
-           *  The tangential velocity will be: velocityFactor * swingdistance / dt 
-           */
-          std::vector<ocs2::scalar_t> tangentialVelocityFactors;
-        };
+        // Defined in a separate light header (SwingParameters.hpp)
+        using StaticSettings = SwingStaticSettings;
+        using DynamicSettings = SwingDynamicSettings;
 
         SwingTrajectoryPlanner(floating_base_model::FloatingBaseModelInfo info,
           StaticSettings staticSettings,

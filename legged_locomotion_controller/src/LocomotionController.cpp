@@ -372,11 +372,8 @@ namespace legged_locomotion_controller
     }
 
     // Gait of the model file, the interface starts with it
-    const auto gait = locomotion::loadGaitDynamicParameters(settings.modelFile, modelSettings,
+    gaitParameters = locomotion::loadGaitDynamicParameters(settings.modelFile, modelSettings,
       gaitStaticParameters, "gait_dynamic_settings", false);
-    gaitParameters.steppingFrequency = gait.steppingFrequency;
-    gaitParameters.swingRatio = gait.swingRatio;
-    gaitParameters.phaseOffsets = gait.phaseOffsets;
     externalWrench.setZero();
 
     mpcMrtPtr->setCurrentObservation(observation);
@@ -616,11 +613,7 @@ namespace legged_locomotion_controller
       throw std::invalid_argument("[LocomotionController]: Invalid gait parameters!");
     }
 
-    locomotion::GaitDynamicParameters gait;
-    gait.steppingFrequency = parameters.steppingFrequency;
-    gait.swingRatio = parameters.swingRatio;
-    gait.phaseOffsets = parameters.phaseOffsets;
-    referenceManagerPtr->updateGaitParemeters(gait);
+    referenceManagerPtr->updateGaitParemeters(parameters);
 
     gaitParameters = parameters;
   }
@@ -658,12 +651,7 @@ namespace legged_locomotion_controller
       throw std::invalid_argument("[LocomotionController]: Swing parameters out of range!");
     }
 
-    locomotion::SwingTrajectoryPlanner::DynamicSettings swingSettings;
-    swingSettings.swingHeights = parameters.swingHeights;
-    swingSettings.phases = parameters.phases;
-    swingSettings.tangentialProgresses = parameters.tangentialProgresses;
-    swingSettings.tangentialVelocityFactors = parameters.tangentialVelocityFactors;
-    referenceManagerPtr->updateSwingParameters(swingSettings);
+    referenceManagerPtr->updateSwingParameters(parameters);
   }
 
   /******************************************************************************************************/

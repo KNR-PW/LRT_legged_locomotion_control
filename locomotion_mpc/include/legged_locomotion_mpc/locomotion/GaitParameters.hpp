@@ -80,8 +80,8 @@ namespace legged_locomotion_mpc
 
     struct GaitDynamicParameters
     {
-      ocs2::scalar_t steppingFrequency; // [Hz]
-      ocs2::scalar_t swingRatio; // val < swingRatio -> SWING, else STANCE
+      ocs2::scalar_t steppingFrequency = 0.0; // [Hz], 0.0: standing
+      ocs2::scalar_t swingRatio = 0.0; // val < swingRatio -> SWING, else STANCE
       std::vector<ocs2::scalar_t> phaseOffsets; // len: endEffectorNumber - 1
     };
 
