@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>legged_locomotion_controller</name>
+  <version>0.0.0</version>
+  <description>MPC and whole body controller in one synchronous class without ROS (simulation, learning)</description>
+  <maintainer email="bartlomiejk@vp.pl">bartek</maintainer>
+  <license>GPL-3.0-only</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>ocs2_core</depend>
+  <depend>ocs2_oc</depend>
+  <depend>ocs2_mpc</depend>
+  <depend>ocs2_sqp</depend>
+  <depend>ocs2_ddp</depend>
+  <depend>floating_base_model</depend>
+  <depend>terrain_model</depend>
+  <depend>legged_locomotion_mpc</depend>
+  <depend>legged_whole_body_control</depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

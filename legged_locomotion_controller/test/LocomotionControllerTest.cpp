@@ -1,0 +1,191 @@
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <limits>
+#include <memory>
+#include <stdexcept>
+#include <string>
+
+// Full terrain type is needed to pass a terrain (also nullptr) to reset()
+#include <terrain_model/core/TerrainModel.hpp>
+
+#include <legged_locomotion_controller/LocomotionController.hpp>
+
+using namespace ocs2;
+using namespace legged_locomotion_controller;
+
+namespace
+{
+  constexpr scalar_t infinityValue = std::numeric_limits<scalar_t>::infinity();
+  constexpr scalar_t notANumber = std::numeric_limits<scalar_t>::quiet_NaN();
+
+  // Robot configs of the ROS packages (MPC and WBC nodes)
+  LocomotionController::Settings createSettings()
+  {
+    LocomotionController::Settings settings;
+    settings.taskFile = std::string(MPC_CONFIG_DIRECTORY) + "/task.info";
+    settings.modelFile = std::string(MPC_CONFIG_DIRECTORY) + "/legged_model.info";
+    settings.wbcFile = std::string(WBC_CONFIG_DIRECTORY) + "/legged_wbc.info";
+    settings.urdfFile = std::string(MPC_CONFIG_DIRECTORY) + "/meldog.urdf";
+    return settings;
+  }
+
+  // Meldog standing still (joint angles of a standing robot in sim, T 0, H -0.8, K 1.6)
+  LocomotionController::Observation standingObservation(const LocomotionController& controller, scalar_t time)
+  {
+    LocomotionController::Observation observation;
+    observation.time = time;
+    observation.basePosition = vector3_t(0.0, 0.0, 0.4);
+    const auto& names = controller.getJointNames();
+    observation.jointPositions = vector_t::Zero(names.size());
+    observation.jointVelocities = vector_t::Zero(names.size());
+    for(size_t i = 0; i < names.size(); ++i)
+    {
+      const char joint = names[i][2];  // T, H or K
+      observation.jointPositions(i) = joint == 'H' ? -0.8 : (joint == 'K' ? 1.6 : 0.0);
+    }
+    observation.contacts = contact_flags_t((size_t(1) << controller.getEndEffectorNumber()) - 1);
+    observation.contactsValid = true;
+    return observation;
+  }
+} // namespace
+
+TEST(LocomotionControllerTest, settings)
+{
+  auto settings = createSettings();
+  settings.policyTimeout = 0.0;
+  EXPECT_THROW(LocomotionController{settings}, std::invalid_argument);
+
+  settings = createSettings();
+  settings.policyDelay = -0.01;
+  EXPECT_THROW(LocomotionController{settings}, std::invalid_argument);
+
+  settings = createSettings();
+  settings.maxDynamicsViolation = notANumber;
+  EXPECT_THROW(LocomotionController{settings}, std::invalid_argument);
+
+  // Policies would be too old when they are used (MPC period 25 ms): WBC would stand
+  settings = createSettings();
+  settings.policyTimeout = 0.1;
+  settings.policyDelay = 0.08;
+  EXPECT_THROW(LocomotionController{settings}, std::invalid_argument);
+  settings.policyDelay = 0.07;
+  EXPECT_NO_THROW(LocomotionController{settings});
+
+  const LocomotionController controller(createSettings());
+  EXPECT_EQ(controller.getJointNames().size(), 12u);
+  EXPECT_EQ(controller.getEndEffectorNumber(), 4u);
+  EXPECT_EQ(controller.getEndEffectorNames().size(), 4u);
+  EXPECT_GT(controller.getRobotMass(), 0.0);
+}
+
+TEST(LocomotionControllerTest, standing)
+{
+  auto settings = createSettings();
+  settings.policyDelay = 0.02;
+  LocomotionController controller(settings);
+
+  // Not started
+  EXPECT_THROW(controller.step(standingObservation(controller, 0.0)), std::logic_error);
+  EXPECT_THROW(controller.setCommand(0.0, 0.0, 0.0, 0.0), std::logic_error);
+  EXPECT_THROW(controller.getMeasuredState(), std::logic_error);
+
+  // Invalid reset
+  EXPECT_THROW(controller.reset(standingObservation(controller, notANumber)), std::invalid_argument);
+  EXPECT_THROW(controller.reset(standingObservation(controller, 0.0), nullptr), std::invalid_argument);
+
+  controller.reset(standingObservation(controller, 10.0));
+
+  // Command before the first solved WBC problem: standing torques, not zeros
+  EXPECT_FALSE(controller.step(standingObservation(controller, 10.0)).jointTorques.isZero());
+
+  // 0.2 s at the WBC rate: robot stands, MPC is solved every 25 ms
+  const size_t steps = 100;
+  size_t solvedSteps = 0;
+  for(size_t k = 1; k <= steps; ++k)
+  {
+    const auto& command = controller.step(standingObservation(controller, 10.0 + 0.002 * k));
+    EXPECT_TRUE(command.jointTorques.allFinite());
+    if(!command.solved) continue;
+    ++solvedSteps;
+
+    EXPECT_TRUE(command.followingPolicy) << "step " << k;
+    EXPECT_TRUE(command.jointPositions.allFinite());
+    EXPECT_TRUE(command.jointVelocities.allFinite());
+    EXPECT_LT(command.jointTorques.cwiseAbs().maxCoeff(), 35.0) << "step " << k;
+
+    // Standing: all feet in contact, no planned contact switch
+    EXPECT_EQ(controller.getContactFlags().count(), 4u);
+    EXPECT_EQ(controller.getPlannedContactFlags().count(), 4u);
+    for(size_t i = 0; i < 4; ++i)
+    {
+      EXPECT_EQ(controller.getTimesToTouchdown()[i], infinityValue);
+      EXPECT_EQ(controller.getTimesToLiftOff()[i], infinityValue);
+    }
+  }
+  EXPECT_GT(solvedSteps, steps * 9 / 10);
+  EXPECT_LT(controller.getMpcPerformance().dynamicsViolationSSE, settings.maxDynamicsViolation);
+  EXPECT_GT(controller.getMpcPerformance().solveDurationMs, 0.0);
+
+  // Observations of the last step
+  EXPECT_NEAR(controller.getMeasuredState()(8), 0.4, 1e-12);  // base z
+  EXPECT_TRUE(controller.getDesiredState().allFinite());
+  EXPECT_TRUE(controller.getDesiredInput().allFinite());
+  EXPECT_EQ(controller.getGaitParameters().phaseOffsets.size(), 3u);
+  EXPECT_TRUE(controller.getExternalWrench().isZero());
+
+  // Inputs are checked
+  EXPECT_THROW(controller.setCommand(notANumber, 0.0, 0.0, 0.0), std::invalid_argument);
+  LocomotionController::GaitParameters gait;
+  gait.steppingFrequency = 1.5;
+  gait.swingRatio = 0.4;
+  gait.phaseOffsets = {0.5};  // 3 offsets are needed
+  EXPECT_THROW(controller.setGait(gait), std::invalid_argument);
+  EXPECT_THROW(controller.setExternalWrench(vector6_t::Constant(infinityValue)), std::invalid_argument);
+
+  // Invalid observation does not change the controller: time can be used again
+  auto invalidObservation = standingObservation(controller, 10.3);
+  invalidObservation.jointPositions(0) = notANumber;
+  EXPECT_THROW(controller.step(invalidObservation), std::invalid_argument);
+  EXPECT_NO_THROW(controller.step(standingObservation(controller, 10.202)));
+
+  // Time can not go back
+  EXPECT_THROW(controller.step(standingObservation(controller, 10.0)), std::invalid_argument);
+}
+
+TEST(LocomotionControllerTest, trotInPlace)
+{
+  LocomotionController controller(createSettings());
+  controller.reset(standingObservation(controller, 0.0));
+
+  LocomotionController::GaitParameters gait;
+  gait.steppingFrequency = 1.6666666666666667;
+  gait.swingRatio = 0.35;
+  gait.phaseOffsets = {-0.5, -0.5, 0.0};
+  controller.setGait(gait);
+  EXPECT_DOUBLE_EQ(controller.getGaitParameters().swingRatio, 0.35);
+
+  // Robot is not moved (no simulation), so this only checks that the plan switches to the trot:
+  // some feet are planned in swing after the gait update offset, with a finite time to touchdown
+  bool swingPlanned = false;
+  for(size_t k = 0; k < 500; ++k)
+  {
+    auto observation = standingObservation(controller, 0.002 * k);
+    // Contacts follow the plan, so the measured contacts do not stop the swing
+    observation.contactsValid = false;
+    const auto& command = controller.step(observation);
+    EXPECT_TRUE(command.jointTorques.allFinite());
+
+    const auto& planned = controller.getPlannedContactFlags();
+    for(size_t i = 0; i < 4; ++i)
+    {
+      if(!planned[i])
+      {
+        swingPlanned = true;
+        EXPECT_LT(controller.getTimesToTouchdown()[i], infinityValue) << "step " << k;
+        EXPECT_EQ(controller.getTimesToLiftOff()[i], infinityValue) << "step " << k;
+      }
+    }
+  }
+  EXPECT_TRUE(swingPlanned);
+}
