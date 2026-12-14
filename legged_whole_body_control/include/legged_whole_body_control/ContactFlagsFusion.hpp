@@ -17,8 +17,8 @@
  * Authors: Bartłomiej Krajewski (https://github.com/BartlomiejK2)
  */
 
-#ifndef __CONTACT_FLAGS_FUSION_LEGGED_WHOLE_BODY_CONTROL_ROS2__
-#define __CONTACT_FLAGS_FUSION_LEGGED_WHOLE_BODY_CONTROL_ROS2__
+#ifndef __CONTACT_FLAGS_FUSION_LEGGED_WHOLE_BODY_CONTROL__
+#define __CONTACT_FLAGS_FUSION_LEGGED_WHOLE_BODY_CONTROL__
 
 #include <algorithm>
 #include <cassert>
@@ -27,7 +27,7 @@
 
 #include <legged_whole_body_control/Types.hpp>
 
-namespace legged_whole_body_control_ros2
+namespace legged_whole_body_control
 {
   /**
    * Time from time to the next planned touchdown of every end effector.
@@ -51,7 +51,7 @@ namespace legged_whole_body_control_ros2
 
     const size_t currentIndex = static_cast<size_t>(
       std::lower_bound(eventTimes.cbegin(), eventTimes.cend(), time) - eventTimes.cbegin());
-    const legged_whole_body_control::contact_flags_t currentFlags(modeSequence[currentIndex]);
+    const contact_flags_t currentFlags(modeSequence[currentIndex]);
 
     for(size_t i = 0; i < endEffectorNum; ++i)
     {
@@ -59,7 +59,7 @@ namespace legged_whole_body_control_ros2
 
       for(size_t k = currentIndex + 1; k < modeSequence.size(); ++k)
       {
-        if(legged_whole_body_control::contact_flags_t(modeSequence[k])[i])
+        if(contact_flags_t(modeSequence[k])[i])
         {
           timesToTouchdown[i] = eventTimes[k - 1] - time;
           break;
@@ -94,7 +94,7 @@ namespace legged_whole_body_control_ros2
        * Starts from planned flags (e.g. standing before the policy or no contact sensors),
        * end effectors in swing are assumed to lift off at time.
        */
-      void reset(ocs2::scalar_t time, const legged_whole_body_control::contact_flags_t& plannedFlags)
+      void reset(ocs2::scalar_t time, const contact_flags_t& plannedFlags)
       {
         previousPlannedFlags_ = plannedFlags;
         earlyTouchdownFlags_.reset();
@@ -108,9 +108,9 @@ namespace legged_whole_body_control_ros2
        * @param [in] timesToTouchdown: time to the next planned touchdown of every end effector
        * @return contact flags for WBC
        */
-      legged_whole_body_control::contact_flags_t update(ocs2::scalar_t time,
-        const legged_whole_body_control::contact_flags_t& plannedFlags,
-        const legged_whole_body_control::contact_flags_t& measuredFlags,
+      contact_flags_t update(ocs2::scalar_t time,
+        const contact_flags_t& plannedFlags,
+        const contact_flags_t& measuredFlags,
         const std::vector<ocs2::scalar_t>& timesToTouchdown)
       {
         assert(timesToTouchdown.size() == endEffectorNum_);
@@ -122,7 +122,7 @@ namespace legged_whole_body_control_ros2
           lateTouchdown = lateTouchdown || (plannedFlags[i] && !measuredFlags[i]);
         }
 
-        legged_whole_body_control::contact_flags_t flags;
+        contact_flags_t flags;
 
         for(size_t i = 0; i < endEffectorNum_; ++i)
         {
@@ -168,12 +168,12 @@ namespace legged_whole_body_control_ros2
 
       const size_t endEffectorNum_;
 
-      legged_whole_body_control::contact_flags_t previousPlannedFlags_;
-      legged_whole_body_control::contact_flags_t earlyTouchdownFlags_;
+      contact_flags_t previousPlannedFlags_;
+      contact_flags_t earlyTouchdownFlags_;
 
       // Time of the last planned lift off of every end effector
       std::vector<ocs2::scalar_t> liftOffTimes_;
   };
-} // namespace legged_whole_body_control_ros2
+} // namespace legged_whole_body_control
 
 #endif

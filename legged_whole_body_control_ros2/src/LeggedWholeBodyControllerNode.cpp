@@ -1,4 +1,5 @@
 #include <legged_whole_body_control_ros2/LeggedWholeBodyControllerNode.hpp>
+#include <legged_whole_body_control_ros2/MpcPolicyMessage.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -687,7 +688,7 @@ namespace legged_whole_body_control_ros2
     const scalar_t timeOffset = (mpcStartTime - wbcStartTime_).seconds();
 
     std::string error;
-    if(!policyEvaluatorPtr_->readPolicy(policyMessage, timeOffset, error))
+    if(!readMpcPolicy(policyMessage, timeOffset, *policyEvaluatorPtr_, error))
     {
       RCLCPP_ERROR_THROTTLE(this->get_logger(), *this->get_clock(), 1000,
         "Ignored invalid MPC policy: %s", error.c_str());

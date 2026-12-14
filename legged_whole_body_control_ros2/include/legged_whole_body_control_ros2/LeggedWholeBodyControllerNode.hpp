@@ -53,8 +53,8 @@
 
 #include <legged_locomotion_msgs/msg/mpc_policy.hpp>
 
-#include <legged_whole_body_control_ros2/ContactFlagsFusion.hpp>
-#include <legged_whole_body_control_ros2/MpcPolicyEvaluator.hpp>
+#include <legged_whole_body_control/ContactFlagsFusion.hpp>
+#include <legged_whole_body_control/MpcPolicyEvaluator.hpp>
 
 namespace legged_whole_body_control_ros2
 {
@@ -165,7 +165,7 @@ namespace legged_whole_body_control_ros2
       std::unique_ptr<legged_whole_body_control::WbcBase> wbcPtr_;
 
       // MPC policy (MRT of the whole body controller), created in on_configure
-      std::unique_ptr<MpcPolicyEvaluator> policyEvaluatorPtr_;
+      std::unique_ptr<legged_whole_body_control::MpcPolicyEvaluator> policyEvaluatorPtr_;
 
       // Maximum age of MPC policy (from its start time), WBC is standing after that
       ocs2::scalar_t policyTimeout_ = 0.0;
@@ -203,7 +203,7 @@ namespace legged_whole_body_control_ros2
       rclcpp::Duration contactsTimeout_ = rclcpp::Duration(0, 0);
 
       // Planned and measured contacts fusion, created in on_configure
-      std::unique_ptr<ContactFlagsFusion> contactFlagsFusionPtr_;
+      std::unique_ptr<legged_whole_body_control::ContactFlagsFusion> contactFlagsFusionPtr_;
       std::vector<ocs2::scalar_t> timesToTouchdown_;
       
       // Maximum age of odometry and joint states messages, WBC is deactivated after that

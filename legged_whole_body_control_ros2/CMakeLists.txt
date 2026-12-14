@@ -50,7 +50,7 @@ endforeach()
 # Legged WBC controller
 add_executable(legged_whole_body_controller_node
   src/LeggedWholeBodyControllerNode.cpp
-  src/MpcPolicyEvaluator.cpp
+  src/MpcPolicyMessage.cpp
   src/main.cpp
 )
 target_include_directories(legged_whole_body_controller_node

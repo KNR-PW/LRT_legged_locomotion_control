@@ -26,6 +26,8 @@ find_package(Eigen3 3.3 REQUIRED)
 find_package(pinocchio)
 set(THIS_PACKAGE_DEPENDS
   ocs2_core
+  ocs2_oc
+  ocs2_mpc
   ocs2_robotic_tools
   floating_base_model
   proxsuite
@@ -53,6 +55,7 @@ endforeach()
 add_library(${PROJECT_NAME}
   src/WbcBase.cpp
   src/WeightedWbc.cpp
+  src/MpcPolicyEvaluator.cpp
 )
 
 target_include_directories(${PROJECT_NAME}
@@ -115,6 +118,8 @@ if(BUILD_TESTING)
         test/SettingsTest.cpp
         test/RollingContactTest.cpp
         test/TorqueRateLimitsTest.cpp
+        test/ContactFlagsFusionTest.cpp
+        test/MpcPolicyEvaluatorTest.cpp
     )
     ament_target_dependencies(${PROJECT_NAME}_test ${THIS_PACKAGE_DEPENDS})
     target_link_libraries(${PROJECT_NAME}_test ${PROJECT_NAME})

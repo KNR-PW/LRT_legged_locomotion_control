@@ -17,31 +17,32 @@
  * Authors: Bartłomiej Krajewski (https://github.com/BartlomiejK2)
  */
 
-#ifndef __MPC_POLICY_EVALUATOR_LEGGED_WHOLE_BODY_CONTROL_ROS2__
-#define __MPC_POLICY_EVALUATOR_LEGGED_WHOLE_BODY_CONTROL_ROS2__
+#ifndef __MPC_POLICY_EVALUATOR_LEGGED_WHOLE_BODY_CONTROL__
+#define __MPC_POLICY_EVALUATOR_LEGGED_WHOLE_BODY_CONTROL__
 
 #include <memory>
 #include <string>
 #include <vector>
 
 #include <ocs2_core/Types.h>
+#include <ocs2_mpc/CommandData.h>
 #include <ocs2_mpc/MRT_BASE.h>
+#include <ocs2_oc/oc_data/PerformanceIndex.h>
+#include <ocs2_oc/oc_data/PrimalSolution.h>
 
 #include <legged_whole_body_control/Types.hpp>
 
-#include <legged_locomotion_msgs/msg/mpc_policy.hpp>
-
-namespace legged_whole_body_control_ros2
+namespace legged_whole_body_control
 {
   /**
-   * MRT of the whole body controller: MPC policy messages are validated and moved into
-   * ocs2::MRT_BASE, which evaluates the policy at WBC time. Terrain normals of the policy
-   * are kept next to it.
+   * MRT of the whole body controller: MPC policy (ocs2 primal solution) is validated and moved into
+   * ocs2::MRT_BASE, which evaluates the policy at WBC time. Terrain normals of the policy are kept next
+   * to it. Policy comes from the MPC in the same process or from a message (conversion in the ROS node).
+   * Used by one thread.
    */
   class MpcPolicyEvaluator
   {
     public:
-
       /**
        * @param [in] stateDim: MPC state dimension
        * @param [in] inputDim: MPC input dimension
@@ -50,20 +51,30 @@ namespace legged_whole_body_control_ros2
       MpcPolicyEvaluator(size_t stateDim, size_t inputDim, size_t endEffectorNum);
 
       /**
-       * Reads policy message, only feedforward controller is supported. All policy times are shifted
-       * by timeOffset. Invalid message is ignored and the previous policy is kept.
-       * @param [in] message: MPC policy message
-       * @param [in] timeOffset: time added to policy times (MPC time -> caller time) [s]
-       * @param [out] error: reason why message is invalid
+       * Sets a new policy. Invalid policy is ignored and the previous policy is kept.
+       * @param [in] policy: primal solution with time, state and input trajectories, post event indices,
+       * mode schedule (modes are contact flags) and controller (not nullptr)
+       * @param [in] command: command data of the policy (initial observation, target trajectories)
+       * @param [in] performanceIndices: performance indices of the policy
+       * @param [in] terrainNormals: terrain normals of every end effector at every time point of the policy,
+       * terrainNormals[k][i] is the normal of end effector i at policy->timeTrajectory_[k]
+       * @param [out] error: reason why the policy is invalid
        * @return true if policy was replaced
        */
-      bool readPolicy(const legged_locomotion_msgs::msg::MpcPolicy& message,
-        ocs2::scalar_t timeOffset, std::string& error);
+      bool setPolicy(std::unique_ptr<ocs2::PrimalSolution> policy, std::unique_ptr<ocs2::CommandData> command,
+        std::unique_ptr<ocs2::PerformanceIndex> performanceIndices,
+        std::vector<std::vector<vector3_t>> terrainNormals, std::string& error);
 
       /** Removes the policy */
       void reset();
 
       bool hasPolicy() const { return hasPolicy_; }
+
+      size_t getStateDim() const { return stateDim_; }
+
+      size_t getInputDim() const { return inputDim_; }
+
+      size_t getEndEffectorNumber() const { return endEffectorNum_; }
 
       /** Start time of the policy (MPC initial time), policy has to be available */
       ocs2::scalar_t getStartTime() const;
@@ -75,7 +86,7 @@ namespace legged_whole_body_control_ros2
        * Desired state and input at time (ocs2::MRT_BASE::evaluatePolicy), zero order extrapolation
        * outside of the policy. Policy has to be available.
        * @param [in] time: query time
-       * @param [in] measuredState: measured MPC state (not used by feedforward controller)
+       * @param [in] measuredState: measured MPC state (used only by feedback controllers)
        * @param [out] state: desired state
        * @param [out] input: desired input
        */
@@ -83,25 +94,22 @@ namespace legged_whole_body_control_ros2
         ocs2::vector_t& state, ocs2::vector_t& input);
 
       /** Planned contact flags at time (from mode schedule), policy has to be available */
-      legged_whole_body_control::contact_flags_t getContactFlags(ocs2::scalar_t time) const;
+      contact_flags_t getContactFlags(ocs2::scalar_t time) const;
 
       /**
        * Time from time to the next planned touchdown of every end effector (from mode schedule),
        * infinity if the end effector is in contact at time or there is no touchdown in the policy.
        * Policy has to be available.
        */
-      void getTimesToTouchdown(ocs2::scalar_t time,
-        std::vector<ocs2::scalar_t>& timesToTouchdown) const;
+      void getTimesToTouchdown(ocs2::scalar_t time, std::vector<ocs2::scalar_t>& timesToTouchdown) const;
 
       /**
        * Terrain normals of the last policy time point not later than time (first point if time
        * is before the policy). Policy has to be available.
        */
-      const std::vector<legged_whole_body_control::vector3_t>& getTerrainNormals(
-        ocs2::scalar_t time) const;
+      const std::vector<vector3_t>& getTerrainNormals(ocs2::scalar_t time) const;
 
     private:
-
       /**
        * MRT that gets policy directly from the evaluator. It does not communicate with MPC:
        * MPC is not reset by WBC and gets robot state from the state estimator.
@@ -109,9 +117,7 @@ namespace legged_whole_body_control_ros2
       class PolicyMrt final: public ocs2::MRT_BASE
       {
         public:
-
           void resetMpcNode(const ocs2::TargetTrajectories&) override {}
-
           void setCurrentObservation(const ocs2::SystemObservation&) override {}
 
           // moveToBuffer is protected in MRT_BASE
@@ -122,6 +128,10 @@ namespace legged_whole_body_control_ros2
             moveToBuffer(std::move(command), std::move(policy), std::move(performanceIndices));
           }
       };
+
+      // Checks the policy and normals, returns false with the reason
+      bool isValid(const ocs2::PrimalSolution& policy, const std::vector<std::vector<vector3_t>>& terrainNormals,
+        std::string& error) const;
 
       // Index of the last time point not later than time, 0 if time is before the policy
       size_t findTimePointIndex(ocs2::scalar_t time) const;
@@ -136,11 +146,8 @@ namespace legged_whole_body_control_ros2
       PolicyMrt mrt_;
 
       // Normals of end effectors at every time point of the active MRT policy
-      std::vector<std::vector<legged_whole_body_control::vector3_t>> terrainNormals_;
-
-      // Normals of the policy moved into MRT buffer, swapped when MRT policy is updated
-      std::vector<std::vector<legged_whole_body_control::vector3_t>> newTerrainNormals_;
+      std::vector<std::vector<vector3_t>> terrainNormals_;
   };
-} // namespace legged_whole_body_control_ros2
+} // namespace legged_whole_body_control
 
 #endif
