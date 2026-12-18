@@ -931,6 +931,11 @@ namespace legged_locomotion_controller
     return impl_->modelInfo.robotMass;
   }
 
+  scalar_t LocomotionController::getControlPeriod() const
+  {
+    return impl_->wbcPeriod;
+  }
+
   const vector_t& LocomotionController::getMeasuredState() const
   {
     impl_->checkStarted();

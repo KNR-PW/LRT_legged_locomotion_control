@@ -226,6 +226,9 @@ namespace legged_locomotion_controller
       size_t getEndEffectorNumber() const;
       ocs2::scalar_t getRobotMass() const;
 
+      /** Period of step() [s]: WBC period (wbc_base_settings.desiredFrequency) */
+      ocs2::scalar_t getControlPeriod() const;
+
       // State of the last step (reset() has to be called first), e.g. observations of a learned policy
 
       /**
