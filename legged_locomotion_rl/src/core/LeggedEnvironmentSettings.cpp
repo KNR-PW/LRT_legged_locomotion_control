@@ -111,6 +111,7 @@ namespace legged_locomotion_rl
     checkNotNegative(settings.torqueWeight, "Torque weight");
     checkNotNegative(settings.actionRateWeight, "Action rate weight");
     checkNotNegative(settings.terminationPenalty, "Termination penalty");
+    checkNotNegative(settings.mpcDivergencePenalty, "MPC divergence penalty");
 
     checkNotNegative(settings.minimumBaseHeight, "Minimum base height");
     if(!isFinite(settings.maximumTilt) || !(settings.maximumTilt > 0.0) || settings.maximumTilt > M_PI)
@@ -120,6 +121,11 @@ namespace legged_locomotion_rl
     if(settings.maximumConsecutiveWbcFailures == 0)
     {
       throw std::invalid_argument("[LeggedEnvironmentSettings]: Maximum consecutive WBC failures has to be positive!");
+    }
+    if(settings.maximumConsecutiveMpcDivergences == 0)
+    {
+      throw std::invalid_argument("[LeggedEnvironmentSettings]: Maximum consecutive MPC divergences has to be "
+        "positive!");
     }
   }
 
@@ -190,10 +196,12 @@ namespace legged_locomotion_rl
     load("torqueWeight", settings.torqueWeight);
     load("actionRateWeight", settings.actionRateWeight);
     load("terminationPenalty", settings.terminationPenalty);
+    load("mpcDivergencePenalty", settings.mpcDivergencePenalty);
 
     load("minimumBaseHeight", settings.minimumBaseHeight);
     load("maximumTilt", settings.maximumTilt);
     load("maximumConsecutiveWbcFailures", settings.maximumConsecutiveWbcFailures);
+    load("maximumConsecutiveMpcDivergences", settings.maximumConsecutiveMpcDivergences);
 
     checkLeggedEnvironmentSettings(settings);
 

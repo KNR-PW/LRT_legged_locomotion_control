@@ -86,11 +86,13 @@ TEST(LeggedEnvironmentSettingsTest, loader)
   EXPECT_EQ(settings.initialJointPositions.size(), Definitions::JOINT_NUMBER);
   EXPECT_DOUBLE_EQ(settings.phaseOffsetStep, 0.25);
   EXPECT_EQ(settings.maximumConsecutiveWbcFailures, 10u);
+  EXPECT_DOUBLE_EQ(settings.mpcDivergencePenalty, 1.0);
+  EXPECT_EQ(settings.maximumConsecutiveMpcDivergences, 10u);
 
   // Every key is required: file without the last key
   std::ifstream file(ENVIRONMENT_CONFIG_FILE);
   std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-  const size_t keyPosition = content.find("  maximumConsecutiveWbcFailures");
+  const size_t keyPosition = content.find("  maximumConsecutiveMpcDivergences");
   ASSERT_NE(keyPosition, std::string::npos);
   std::string missingKey = content;
   missingKey.erase(keyPosition, content.find('\n', keyPosition) - keyPosition);
@@ -104,6 +106,14 @@ TEST(LeggedEnvironmentSettingsTest, loader)
   wrongRange.replace(swingPosition, std::string("maximumSwingRatio           0.6").size(), "maximumSwingRatio 1.5");
   EXPECT_THROW(loadLeggedEnvironmentSettings(writeSettingsFile(wrongRange), "legged_environment_settings", false),
     std::invalid_argument);
+
+  auto noDivergences = settings;
+  noDivergences.maximumConsecutiveMpcDivergences = 0;
+  EXPECT_THROW(checkLeggedEnvironmentSettings(noDivergences), std::invalid_argument);
+
+  auto negativePenalty = settings;
+  negativePenalty.mpcDivergencePenalty = -1.0;
+  EXPECT_THROW(checkLeggedEnvironmentSettings(negativePenalty), std::invalid_argument);
 }
 
 TEST(LeggedEnvironmentTest, robotAndSimulatorChecks)
@@ -156,6 +166,7 @@ TEST(LeggedEnvironmentTest, episode)
   EXPECT_EQ(simulator.steps, 50u);
   EXPECT_FALSE(environment.isTerminated()) << environment.getTerminationReason();
   EXPECT_TRUE(std::isfinite(environment.getReward()));
+  EXPECT_EQ(environment.getMpcDivergences(), 0u);
 
   const auto& gait = environment.getController().getGaitParameters();
   EXPECT_NEAR(gait.steppingFrequency, 1.6, 1e-12);

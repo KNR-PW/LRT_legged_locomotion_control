@@ -108,6 +108,7 @@ namespace legged_locomotion_rl
     reward_ = 0.0;
     previousAction_.fill(0.0);
     jointTorques_.setZero();
+    consecutiveMpcDivergences_ = 0;
 
     // Robot stands on flat terrain with joint position noise, base at rest
     Simulator::RobotState initialState;
@@ -143,6 +144,7 @@ namespace legged_locomotion_rl
 
     rewardSum_ = 0.0;
     rewardSteps_ = 0;
+    mpcDivergences_ = 0;
   }
 
   /******************************************************************************************************/
@@ -167,6 +169,7 @@ namespace legged_locomotion_rl
 
     rewardSum_ = 0.0;
     rewardSteps_ = 0;
+    mpcDivergences_ = 0;
     for(size_t k = 0; k < controlStepsPerDecision_; ++k)
     {
       if(!controlStep()) break;
@@ -180,7 +183,9 @@ namespace legged_locomotion_rl
     }
 
     reward_ = (rewardSteps_ > 0 ? rewardSum_ / static_cast<scalar_t>(rewardSteps_) : 0.0)
-      - settings_.actionRateWeight * actionRate - (terminated_ ? settings_.terminationPenalty : 0.0);
+      - settings_.actionRateWeight * actionRate
+      - settings_.mpcDivergencePenalty * static_cast<scalar_t>(mpcDivergences_)
+      - (terminated_ ? settings_.terminationPenalty : 0.0);
 
     previousAction_ = clippedAction;
   }
@@ -295,6 +300,18 @@ namespace legged_locomotion_rl
     {
       const auto& command = controller_.step(simulator_->getState());
       jointTorques_ = command.jointTorques;
+
+      // Diverged solution is solved again in the next step, so divergences in a row are solutions in a row
+      if(command.mpcDiverged)
+      {
+        ++mpcDivergences_;
+        ++consecutiveMpcDivergences_;
+      }
+      else
+      {
+        consecutiveMpcDivergences_ = 0;
+      }
+
       simulator_->step(command, controller_.getControlPeriod());
     }
     catch(const std::exception& e)
@@ -307,6 +324,12 @@ namespace legged_locomotion_rl
     {
       terminate("WBC problem not solved " + std::to_string(controller_.getConsecutiveWbcFailures())
         + " times in a row: " + controller_.getWbcFailureReason());
+      return false;
+    }
+
+    if(consecutiveMpcDivergences_ >= settings_.maximumConsecutiveMpcDivergences)
+    {
+      terminate("MPC solution diverged " + std::to_string(consecutiveMpcDivergences_) + " times in a row");
       return false;
     }
 

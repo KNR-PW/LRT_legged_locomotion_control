@@ -63,8 +63,14 @@ legged_environment_settings
   actionRateWeight            0.01
   terminationPenalty          10.0
 
-  ; Termination: base height [m], tilt of the base [rad], WBC problems not solved in a row
+  ; Penalty of every diverged MPC solution of a decision (MpcSolutionMonitor of the controller, the solution is
+  ; not used and the MPC is solved again in the next WBC step)
+  mpcDivergencePenalty        1.0
+
+  ; Termination: base height [m], tilt of the base [rad], WBC problems not solved in a row,
+  ; diverged MPC solutions in a row (solved every WBC step while diverged: 10 is 0.02 s)
   minimumBaseHeight           0.2
   maximumTilt                 1.0
   maximumConsecutiveWbcFailures 10
+  maximumConsecutiveMpcDivergences 10
 }

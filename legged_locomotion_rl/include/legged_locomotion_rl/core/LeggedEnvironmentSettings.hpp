@@ -77,11 +77,16 @@ namespace legged_locomotion_rl
     ocs2::scalar_t actionRateWeight = 0.0;
     ocs2::scalar_t terminationPenalty = 0.0;
 
+    // Penalty of every diverged MPC solution of a decision (not used by the controller, solved again in the next
+    // controller step), not negative
+    ocs2::scalar_t mpcDivergencePenalty = 0.0;
+
     // Termination: base below the height [m], base tilted more than the angle [rad], WBC problems not solved
-    // in a row, controller error
+    // in a row, diverged MPC solutions in a row, controller error
     ocs2::scalar_t minimumBaseHeight = 0.0;
     ocs2::scalar_t maximumTilt = 0.0;
     size_t maximumConsecutiveWbcFailures = 1;
+    size_t maximumConsecutiveMpcDivergences = 1;
   };
 
   /**

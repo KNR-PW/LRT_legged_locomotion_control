@@ -54,8 +54,9 @@ namespace legged_locomotion_rl
    *
    * Reward (mean over the controller steps of a decision, then the action rate and termination terms):
    *  R = wv exp(-|v* - v|^2) + ww exp(-|w* - w|^2) - we |tau * dq|^2 - wtau |tau|^2 - wu |u_t - u_t-1|^2
-   *      - terminationPenalty (terminated)
-   *  with joint torques and velocities (joint space), v and w in the base frame
+   *      - mpcDivergencePenalty n_diverged - terminationPenalty (terminated)
+   *  with joint torques and velocities (joint space), v and w in the base frame, n_diverged: diverged MPC
+   *  solutions of the decision
    */
   class LeggedEnvironment
   {
@@ -103,6 +104,9 @@ namespace legged_locomotion_rl
       /** Reason of the termination, empty if not terminated */
       const std::string& getTerminationReason() const { return terminationReason_; }
 
+      /** Diverged MPC solutions of the last step (penalized) */
+      size_t getMpcDivergences() const { return mpcDivergences_; }
+
       /** Base velocity command of the episode: heading, lateral, yaw rate */
       const std::array<ocs2::scalar_t, 3>& getCommand() const { return command_; }
 
@@ -139,6 +143,10 @@ namespace legged_locomotion_rl
       // Sum of the reward terms of the controller steps of the current decision
       ocs2::scalar_t rewardSum_ = 0.0;
       size_t rewardSteps_ = 0;
+
+      // Diverged MPC solutions of the current decision and in a row (also while settling)
+      size_t mpcDivergences_ = 0;
+      size_t consecutiveMpcDivergences_ = 0;
 
       ocs2::scalar_t reward_ = 0.0;
       bool terminated_ = false;
