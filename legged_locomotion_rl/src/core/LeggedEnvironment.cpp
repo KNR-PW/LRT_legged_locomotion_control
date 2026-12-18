@@ -1,0 +1,371 @@
+// Copyright (c) 2026, Bartłomiej Krajewski
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+/*
+ * Authors: Bartłomiej Krajewski (https://github.com/BartlomiejK2)
+ */
+
+#include <legged_locomotion_rl/core/LeggedEnvironment.hpp>
+
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <stdexcept>
+
+namespace legged_locomotion_rl
+{
+  using namespace ocs2;
+  using legged_locomotion_controller::LocomotionController;
+  using legged_locomotion_controller::vector3_t;
+
+  namespace
+  {
+    // Periods closer than this are equal
+    constexpr scalar_t timeEpsilon = 1e-9;
+
+    // Number of controller periods in the duration, it has to be a multiple of the period
+    size_t getStepNumber(scalar_t duration, scalar_t period, const std::string& name)
+    {
+      const scalar_t steps = std::round(duration / period);
+      if(std::abs(steps * period - duration) > timeEpsilon)
+      {
+        throw std::invalid_argument("[LeggedEnvironment]: " + name + " has to be a multiple of the controller "
+          "period (" + std::to_string(period) + " s)!");
+      }
+      return static_cast<size_t>(steps);
+    }
+
+    // Gravity unit vector in the base frame
+    vector3_t getGravityInBase(const legged_locomotion_controller::quaternion_t& baseOrientation)
+    {
+      return baseOrientation.normalized().toRotationMatrix().transpose() * vector3_t(0.0, 0.0, -1.0);
+    }
+  } // namespace
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  LeggedEnvironment::LeggedEnvironment(Settings settings,
+    LocomotionController::Settings controllerSettings, std::unique_ptr<Simulator> simulator):
+      settings_(std::move(settings)), controller_(std::move(controllerSettings)), simulator_(std::move(simulator))
+  {
+    checkLeggedEnvironmentSettings(settings_);
+
+    if(!simulator_)
+    {
+      throw std::invalid_argument("[LeggedEnvironment]: Simulator is missing!");
+    }
+
+    // Policy dimensions are fixed at compile time
+    if(controller_.getJointNames().size() != Definitions::JOINT_NUMBER ||
+       controller_.getEndEffectorNumber() != Definitions::END_EFFECTOR_NUMBER)
+    {
+      throw std::invalid_argument("[LeggedEnvironment]: Robot has to have "
+        + std::to_string(Definitions::JOINT_NUMBER)
+        + " joints and " + std::to_string(Definitions::END_EFFECTOR_NUMBER) + " end effectors!");
+    }
+
+    // State and command of the simulator are used by the controller without reordering
+    if(simulator_->getJointNames() != controller_.getJointNames() ||
+       simulator_->getEndEffectorNames() != controller_.getEndEffectorNames())
+    {
+      throw std::invalid_argument("[LeggedEnvironment]: Joints or end effectors of the simulator and the "
+        "controller differ (names or order)!");
+    }
+
+    if(settings_.initialJointPositions.size() != Definitions::JOINT_NUMBER)
+    {
+      throw std::invalid_argument("[LeggedEnvironment]: Wrong number of initial joint positions!");
+    }
+
+    const scalar_t controlPeriod = controller_.getControlPeriod();
+    controlStepsPerDecision_ = getStepNumber(settings_.decisionPeriod, controlPeriod, "Decision period");
+    settleSteps_ = getStepNumber(settings_.settleDuration, controlPeriod, "Settle duration");
+
+    previousAction_.fill(0.0);
+    jointTorques_ = vector_t::Zero(Definitions::JOINT_NUMBER);
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  void LeggedEnvironment::reset(const UniformDistribution& uniform)
+  {
+    terminated_ = false;
+    terminationReason_.clear();
+    reward_ = 0.0;
+    previousAction_.fill(0.0);
+    jointTorques_.setZero();
+
+    // Robot stands on flat terrain with joint position noise, base at rest
+    Simulator::RobotState initialState;
+    initialState.time = 0.0;
+    initialState.basePosition = vector3_t(0.0, 0.0, settings_.initialBaseHeight);
+    initialState.jointPositions = vector_t::Zero(Definitions::JOINT_NUMBER);
+    initialState.jointVelocities = vector_t::Zero(Definitions::JOINT_NUMBER);
+    for(size_t i = 0; i < Definitions::JOINT_NUMBER; ++i)
+    {
+      initialState.jointPositions(i) = settings_.initialJointPositions[i]
+        + uniform(-settings_.initialJointPositionNoise, settings_.initialJointPositionNoise);
+    }
+
+    simulator_->reset(initialState);
+
+    // Errors here are errors of settings (files, CppAD libraries), not of the episode
+    controller_.reset(simulator_->getState());
+
+    // Controller stands until contacts settle, robot can fall already here (episode ends at once)
+    for(size_t k = 0; k < settleSteps_; ++k)
+    {
+      if(!controlStep()) break;
+    }
+
+    command_ = {uniform(settings_.minimumHeadingVelocity, settings_.maximumHeadingVelocity),
+      uniform(settings_.minimumLateralVelocity, settings_.maximumLateralVelocity),
+      uniform(settings_.minimumYawRate, settings_.maximumYawRate)};
+
+    if(!terminated_)
+    {
+      controller_.setCommand(command_[0], command_[1], 0.0, command_[2]);
+    }
+
+    rewardSum_ = 0.0;
+    rewardSteps_ = 0;
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  void LeggedEnvironment::step(const Action& action)
+  {
+    // Episode already ended (e.g. robot fell while standing after reset)
+    if(terminated_)
+    {
+      reward_ = -settings_.terminationPenalty;
+      return;
+    }
+
+    Action clippedAction;
+    for(size_t i = 0; i < Definitions::ACTION_DIM; ++i)
+    {
+      clippedAction[i] = std::isfinite(action[i]) ? std::clamp(action[i], -1.0, 1.0) : 0.0;
+    }
+
+    applyAction(clippedAction);
+
+    rewardSum_ = 0.0;
+    rewardSteps_ = 0;
+    for(size_t k = 0; k < controlStepsPerDecision_; ++k)
+    {
+      if(!controlStep()) break;
+    }
+
+    scalar_t actionRate = 0.0;
+    for(size_t i = 0; i < Definitions::ACTION_DIM; ++i)
+    {
+      const scalar_t change = clippedAction[i] - previousAction_[i];
+      actionRate += change * change;
+    }
+
+    reward_ = (rewardSteps_ > 0 ? rewardSum_ / static_cast<scalar_t>(rewardSteps_) : 0.0)
+      - settings_.actionRateWeight * actionRate - (terminated_ ? settings_.terminationPenalty : 0.0);
+
+    previousAction_ = clippedAction;
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  void LeggedEnvironment::observe(Observation& observation) const
+  {
+    const auto& state = simulator_->getState();
+    size_t index = 0;
+    const auto push = [&](scalar_t value)
+    {
+      observation[index++] = value;
+    };
+
+    // Command: base linear and angular velocity in the base frame (vertical velocity is not commanded)
+    assert(index == Definitions::COMMAND_INDEX);
+    push(command_[0] / settings_.linearVelocityScale);
+    push(command_[1] / settings_.linearVelocityScale);
+    push(0.0);
+    push(0.0);
+    push(0.0);
+    push(command_[2] / settings_.angularVelocityScale);
+
+    assert(index == Definitions::BASE_VELOCITY_INDEX);
+    for(size_t i = 0; i < 3; ++i) push(state.baseLinearVelocity(i) / settings_.linearVelocityScale);
+    for(size_t i = 0; i < 3; ++i) push(state.baseAngularVelocity(i) / settings_.angularVelocityScale);
+
+    assert(index == Definitions::GRAVITY_INDEX);
+    const vector3_t gravity = getGravityInBase(state.baseOrientation);
+    for(size_t i = 0; i < 3; ++i) push(gravity(i));
+
+    assert(index == Definitions::BASE_HEIGHT_INDEX);
+    push(state.basePosition.z());
+
+    assert(index == Definitions::JOINT_POSITIONS_INDEX);
+
+    for(size_t i = 0; i < Definitions::JOINT_NUMBER; ++i) push(state.jointPositions(i));
+    assert(index == Definitions::JOINT_VELOCITIES_INDEX);
+    for(size_t i = 0; i < Definitions::JOINT_NUMBER; ++i)
+    {
+      push(state.jointVelocities(i) / settings_.jointVelocityScale);
+    }
+    assert(index == Definitions::JOINT_TORQUES_INDEX);
+    for(size_t i = 0; i < Definitions::JOINT_NUMBER; ++i) push(jointTorques_(i) / settings_.jointTorqueScale);
+
+    // Contacts: plan of the MPC policy used by the WBC and the simulated contact sensors
+    assert(index == Definitions::CONTACTS_INDEX);
+    const auto& plannedFlags = controller_.getPlannedContactFlags();
+    const auto& timesToTouchdown = controller_.getTimesToTouchdown();
+    const auto& timesToLiftOff = controller_.getTimesToLiftOff();
+    const scalar_t maximumTime = settings_.maximumTimeToContactSwitch;
+    for(size_t i = 0; i < Definitions::END_EFFECTOR_NUMBER; ++i)
+    {
+      push(plannedFlags[i] ? 1.0 : 0.0);
+      push(state.contactsValid ? (state.contacts[i] ? 1.0 : 0.0) : (plannedFlags[i] ? 1.0 : 0.0));
+      push(std::min(timesToTouchdown[i], maximumTime) / maximumTime);
+      push(std::min(timesToLiftOff[i], maximumTime) / maximumTime);
+    }
+
+    assert(index == Definitions::PREVIOUS_ACTION_INDEX);
+    for(size_t i = 0; i < Definitions::ACTION_DIM; ++i) push(previousAction_[i]);
+
+    assert(index == Definitions::OBSERVATION_DIM);
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  void LeggedEnvironment::applyAction(const Action& action)
+  {
+    // [-1, 1] -> [minimum, maximum]
+    const auto scale = [](scalar_t value, scalar_t minimum, scalar_t maximum)
+    {
+      return minimum + 0.5 * (value + 1.0) * (maximum - minimum);
+    };
+
+    LocomotionController::GaitParameters gait;
+    gait.steppingFrequency = scale(action[Definitions::STEPPING_FREQUENCY_INDEX],
+      settings_.minimumSteppingFrequency, settings_.maximumSteppingFrequency);
+    gait.swingRatio = scale(action[Definitions::SWING_RATIO_INDEX], settings_.minimumSwingRatio,
+      settings_.maximumSwingRatio);
+    gait.phaseOffsets.resize(Definitions::PHASE_OFFSETS_DIM);
+    for(size_t i = 0; i < Definitions::PHASE_OFFSETS_DIM; ++i)
+    {
+      scalar_t offset = 0.5 * action[Definitions::PHASE_OFFSETS_INDEX + i];
+      if(settings_.phaseOffsetStep > 0.0)
+      {
+        offset = std::round(offset / settings_.phaseOffsetStep) * settings_.phaseOffsetStep;
+      }
+      gait.phaseOffsets[i] = offset;
+    }
+    controller_.setGait(gait);
+
+    // Virtual external wrench F_Z of the MPC and WBC model
+    legged_locomotion_controller::vector6_t wrench;
+    for(size_t i = 0; i < 3; ++i)
+    {
+      wrench(i) = settings_.maximumForce * action[Definitions::WRENCH_INDEX + i];
+      wrench(3 + i) = settings_.maximumTorque * action[Definitions::WRENCH_INDEX + 3 + i];
+    }
+    controller_.setExternalWrench(wrench);
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  bool LeggedEnvironment::controlStep()
+  {
+    try
+    {
+      const auto& command = controller_.step(simulator_->getState());
+      jointTorques_ = command.jointTorques;
+      simulator_->step(command, controller_.getControlPeriod());
+    }
+    catch(const std::exception& e)
+    {
+      terminate(std::string("controller error: ") + e.what());
+      return false;
+    }
+
+    if(controller_.getConsecutiveWbcFailures() >= settings_.maximumConsecutiveWbcFailures)
+    {
+      terminate("WBC problem not solved " + std::to_string(controller_.getConsecutiveWbcFailures())
+        + " times in a row: " + controller_.getWbcFailureReason());
+      return false;
+    }
+
+    if(checkTermination()) return false;
+
+    // Reward terms of the new state (joint space torques and velocities)
+    const auto& state = simulator_->getState();
+    const vector3_t linearVelocityError = vector3_t(command_[0], command_[1], 0.0) - state.baseLinearVelocity;
+    const vector3_t angularVelocityError = vector3_t(0.0, 0.0, command_[2]) - state.baseAngularVelocity;
+    const vector_t jointPowers = jointTorques_.cwiseProduct(state.jointVelocities);
+
+    rewardSum_ += settings_.linearVelocityWeight * std::exp(-linearVelocityError.squaredNorm())
+      + settings_.angularVelocityWeight * std::exp(-angularVelocityError.squaredNorm())
+      - settings_.energyWeight * jointPowers.squaredNorm()
+      - settings_.torqueWeight * jointTorques_.squaredNorm();
+    ++rewardSteps_;
+
+    return true;
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  bool LeggedEnvironment::checkTermination()
+  {
+    const auto& state = simulator_->getState();
+
+    if(!state.basePosition.allFinite() || !state.baseOrientation.coeffs().allFinite() ||
+       !state.baseLinearVelocity.allFinite() || !state.baseAngularVelocity.allFinite() ||
+       !state.jointPositions.allFinite() || !state.jointVelocities.allFinite())
+    {
+      terminate("simulator state is not finite");
+      return true;
+    }
+
+    if(state.basePosition.z() < settings_.minimumBaseHeight)
+    {
+      terminate("base below the minimum height");
+      return true;
+    }
+
+    // Angle between the base z axis and the world z axis
+    const scalar_t tilt = std::acos(std::clamp(-getGravityInBase(state.baseOrientation).z(), -1.0, 1.0));
+    if(tilt > settings_.maximumTilt)
+    {
+      terminate("base tilted more than the maximum tilt");
+      return true;
+    }
+
+    return false;
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  void LeggedEnvironment::terminate(const std::string& reason)
+  {
+    terminated_ = true;
+    terminationReason_ = reason;
+  }
+
+} // namespace legged_locomotion_rl

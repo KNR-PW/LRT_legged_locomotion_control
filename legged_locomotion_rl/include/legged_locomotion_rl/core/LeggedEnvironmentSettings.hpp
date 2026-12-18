@@ -1,0 +1,105 @@
+// Copyright (c) 2026, Bartłomiej Krajewski
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+/*
+ * Authors: Bartłomiej Krajewski (https://github.com/BartlomiejK2)
+ */
+
+#ifndef __LEGGED_ENVIRONMENT_SETTINGS_CORE_LEGGED_LOCOMOTION_RL__
+#define __LEGGED_ENVIRONMENT_SETTINGS_CORE_LEGGED_LOCOMOTION_RL__
+
+#include <string>
+#include <vector>
+
+#include <ocs2_core/Types.h>
+
+namespace legged_locomotion_rl
+{
+  /** Settings of the LeggedEnvironment (config/legged_environment.info) */
+  struct LeggedEnvironmentSettings
+  {
+    // Duration of one decision of the policy [s], multiple of the controller period
+    ocs2::scalar_t decisionPeriod = 0.1;
+
+    // Standing of the robot after reset before the first decision [s] (contacts settle)
+    ocs2::scalar_t settleDuration = 0.5;
+
+    // Initial state: base height [m] and joint positions in the joint order of the controller [rad],
+    // joint positions get uniform noise in [-initialJointPositionNoise, initialJointPositionNoise]
+    ocs2::scalar_t initialBaseHeight = 0.4;
+    std::vector<ocs2::scalar_t> initialJointPositions;
+    ocs2::scalar_t initialJointPositionNoise = 0.0;
+
+    // Base velocity command of an episode, uniform in the ranges (base frame) [m/s], [rad/s]
+    ocs2::scalar_t minimumHeadingVelocity = 0.0;
+    ocs2::scalar_t maximumHeadingVelocity = 0.0;
+    ocs2::scalar_t minimumLateralVelocity = 0.0;
+    ocs2::scalar_t maximumLateralVelocity = 0.0;
+    ocs2::scalar_t minimumYawRate = 0.0;
+    ocs2::scalar_t maximumYawRate = 0.0;
+
+    // Action ranges: stepping frequency [Hz], swing ratio, wrench (absolute value) [N], [Nm]
+    ocs2::scalar_t minimumSteppingFrequency = 0.0;
+    ocs2::scalar_t maximumSteppingFrequency = 0.0;
+    ocs2::scalar_t minimumSwingRatio = 0.0;
+    ocs2::scalar_t maximumSwingRatio = 0.0;
+    ocs2::scalar_t maximumForce = 0.0;
+    ocs2::scalar_t maximumTorque = 0.0;
+
+    // Phase offsets are in [-0.5, 0.5] rounded to this step (gait planner starts a new phase at every
+    // change of offsets), 0.0: not rounded
+    ocs2::scalar_t phaseOffsetStep = 0.0;
+
+    // Observation scales (values are divided by them) [m/s], [rad/s], [rad/s], [Nm] and time clip [s]
+    ocs2::scalar_t linearVelocityScale = 1.0;
+    ocs2::scalar_t angularVelocityScale = 1.0;
+    ocs2::scalar_t jointVelocityScale = 1.0;
+    ocs2::scalar_t jointTorqueScale = 1.0;
+    ocs2::scalar_t maximumTimeToContactSwitch = 1.0;
+
+    // Reward weights, not negative
+    ocs2::scalar_t linearVelocityWeight = 0.0;
+    ocs2::scalar_t angularVelocityWeight = 0.0;
+    ocs2::scalar_t energyWeight = 0.0;
+    ocs2::scalar_t torqueWeight = 0.0;
+    ocs2::scalar_t actionRateWeight = 0.0;
+    ocs2::scalar_t terminationPenalty = 0.0;
+
+    // Termination: base below the height [m], base tilted more than the angle [rad], WBC problems not solved
+    // in a row, controller error
+    ocs2::scalar_t minimumBaseHeight = 0.0;
+    ocs2::scalar_t maximumTilt = 0.0;
+    size_t maximumConsecutiveWbcFailures = 1;
+  };
+
+  /**
+   * Checks values of LeggedEnvironment settings (joint number is checked with the robot by the LeggedEnvironment),
+   * throws std::invalid_argument when they are invalid
+   * @param [in] settings: LeggedEnvironment settings
+   */
+  void checkLeggedEnvironmentSettings(const LeggedEnvironmentSettings& settings);
+
+  /**
+   * Creates LeggedEnvironment settings, every value is required
+   * @param [in] filename: file path with environment settings.
+   * @param [in] fieldName: field where settings are defined
+   * @param [in] verbose: verbose flag
+   * @return LeggedEnvironmentSettings struct
+   */
+  LeggedEnvironmentSettings loadLeggedEnvironmentSettings(const std::string& filename,
+    const std::string& fieldName = "legged_environment_settings", bool verbose = true);
+} // namespace legged_locomotion_rl
+
+#endif

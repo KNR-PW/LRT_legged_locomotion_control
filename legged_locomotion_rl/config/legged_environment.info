@@ -1,0 +1,70 @@
+; Learning environment of the adaptive gait subsystem (LeggedEnvironment), every key is required
+legged_environment_settings
+{
+  ; Duration of one decision of the policy [s], multiple of the WBC period (0.002 s)
+  decisionPeriod              0.1
+
+  ; Standing after reset before the first decision [s], multiple of the WBC period
+  settleDuration              0.5
+
+  ; Initial state: base height [m], joint positions in the joint order of the model [rad]
+  ; (LF, LR, RF, RR legs, joints T, H, K of every leg) with uniform noise [rad]
+  initialBaseHeight           0.4
+  initialJointPositions
+  {
+    [0]   0.0
+    [1]  -0.8
+    [2]   1.6
+    [3]   0.0
+    [4]  -0.8
+    [5]   1.6
+    [6]   0.0
+    [7]  -0.8
+    [8]   1.6
+    [9]   0.0
+    [10] -0.8
+    [11]  1.6
+  }
+  initialJointPositionNoise   0.05
+
+  ; Base velocity command of an episode (base frame), uniform in the ranges [m/s], [rad/s]
+  minimumHeadingVelocity     -0.3
+  maximumHeadingVelocity      0.6
+  minimumLateralVelocity     -0.3
+  maximumLateralVelocity      0.3
+  minimumYawRate             -0.8
+  maximumYawRate              0.8
+
+  ; Action ranges: stepping frequency [Hz] (gait_static_settings limits apply), swing ratio,
+  ; virtual external force (about 0.3 of the robot weight) [N] and torque [Nm] of every axis
+  minimumSteppingFrequency    1.0
+  maximumSteppingFrequency    2.5
+  minimumSwingRatio           0.2
+  maximumSwingRatio           0.6
+  maximumForce                60.0
+  maximumTorque               10.0
+
+  ; Phase offsets in [-0.5, 0.5] are rounded to this step (gait planner starts a new phase at every change),
+  ; 0.25: walk, trot, pace, bound and pronk patterns, 0.0: not rounded
+  phaseOffsetStep             0.25
+
+  ; Observation scales (values are divided by them) and clip of times to touchdown and lift off [s]
+  linearVelocityScale         1.0
+  angularVelocityScale        1.0
+  jointVelocityScale          10.0
+  jointTorqueScale            30.0
+  maximumTimeToContactSwitch  1.0
+
+  ; Reward weights: exp(-|v* - v|^2), exp(-|w* - w|^2), |tau * dq|^2, |tau|^2, |u_t - u_t-1|^2, termination
+  linearVelocityWeight        1.0
+  angularVelocityWeight       0.5
+  energyWeight                1.0e-6
+  torqueWeight                1.0e-4
+  actionRateWeight            0.01
+  terminationPenalty          10.0
+
+  ; Termination: base height [m], tilt of the base [rad], WBC problems not solved in a row
+  minimumBaseHeight           0.2
+  maximumTilt                 1.0
+  maximumConsecutiveWbcFailures 10
+}

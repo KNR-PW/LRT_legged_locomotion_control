@@ -1,0 +1,150 @@
+// Copyright (c) 2026, Bartłomiej Krajewski
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+/*
+ * Authors: Bartłomiej Krajewski (https://github.com/BartlomiejK2)
+ */
+
+#ifndef __LEGGED_ENVIRONMENT_CORE_LEGGED_LOCOMOTION_RL__
+#define __LEGGED_ENVIRONMENT_CORE_LEGGED_LOCOMOTION_RL__
+
+#include <array>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <ocs2_core/Types.h>
+
+#include <legged_locomotion_controller/LocomotionController.hpp>
+
+#include <legged_locomotion_rl/core/Definitions.hpp>
+#include <legged_locomotion_rl/core/LeggedEnvironmentSettings.hpp>
+#include <legged_locomotion_rl/core/Simulator.hpp>
+
+namespace legged_locomotion_rl
+{
+  /**
+   * Learning environment of the adaptive gait subsystem: a learned policy sets the gait and the virtual external
+   * wrench of the MPC and WBC (LocomotionController) to follow a base velocity command. One environment step
+   * (decision of the policy) is several steps of the controller and the simulator.
+   *
+   * Action (every value in [-1, 1], clipped, Definitions::ACTION_DIM):
+   *  [0] stepping frequency f, [1] swing ratio (phi_krok), then phase offsets (delta phi_i of end effectors
+   *  1, 2, ... relative to end effector 0), then virtual external wrench F_Z (force, torque) acting at the base
+   *  frame origin in the base frame
+   *
+   * Observation (scaled by the settings, Definitions::OBSERVATION_DIM):
+   *  commanded base linear velocity (3) and angular velocity (3) in the base frame, measured base linear velocity
+   *  (3) and angular velocity (3) in the base frame, gravity unit vector in the base frame (3), base height (1),
+   *  joint positions, velocities and torques, per end effector: planned contact flag, measured contact flag,
+   *  time to touchdown and time to lift off (clipped and divided by maximumTimeToContactSwitch), previous action
+   *
+   * Reward (mean over the controller steps of a decision, then the action rate and termination terms):
+   *  R = wv exp(-|v* - v|^2) + ww exp(-|w* - w|^2) - we |tau * dq|^2 - wtau |tau|^2 - wu |u_t - u_t-1|^2
+   *      - terminationPenalty (terminated)
+   *  with joint torques and velocities (joint space), v and w in the base frame
+   */
+  class LeggedEnvironment
+  {
+    public:
+
+      using Action = std::array<ocs2::scalar_t, Definitions::ACTION_DIM>;
+      using Observation = std::array<ocs2::scalar_t, Definitions::OBSERVATION_DIM>;
+
+      // Uniform random number in [minimum, maximum]
+      using UniformDistribution = std::function<ocs2::scalar_t(ocs2::scalar_t minimum, ocs2::scalar_t maximum)>;
+
+      using Settings = LeggedEnvironmentSettings;
+
+      /**
+       * @param [in] settings: environment settings
+       * @param [in] controllerSettings: settings of the MPC and WBC
+       * @param [in] simulator: simulator of the robot (not nullptr)
+       */
+      LeggedEnvironment(Settings settings, legged_locomotion_controller::LocomotionController::Settings
+        controllerSettings, std::unique_ptr<Simulator> simulator);
+
+      /**
+       * New episode: robot is put in the initial state (with noise), controller is reset (MPC is created, slow)
+       * and stands for settleDuration, a new velocity command is sampled.
+       * @param [in] uniform: random numbers, e.g. the midpoint of the range for a deterministic reset
+       */
+      void reset(const UniformDistribution& uniform);
+
+      /**
+       * One decision of the policy: action is applied, controller and simulator run for decisionPeriod
+       * (until termination). Reward and termination are stored.
+       * @param [in] action: action in [-1, 1] (clipped)
+       */
+      void step(const Action& action);
+
+      /** Observation of the current state */
+      void observe(Observation& observation) const;
+
+      /** Reward of the last step */
+      ocs2::scalar_t getReward() const { return reward_; }
+
+      /** Episode ended in the last step or reset (robot fell, controller failed) */
+      bool isTerminated() const { return terminated_; }
+
+      /** Reason of the termination, empty if not terminated */
+      const std::string& getTerminationReason() const { return terminationReason_; }
+
+      /** Base velocity command of the episode: heading, lateral, yaw rate */
+      const std::array<ocs2::scalar_t, 3>& getCommand() const { return command_; }
+
+      const Settings& getSettings() const { return settings_; }
+
+      const legged_locomotion_controller::LocomotionController& getController() const { return controller_; }
+
+      const Simulator& getSimulator() const { return *simulator_; }
+
+    private:
+
+      // Sets the gait and the virtual wrench of the action
+      void applyAction(const Action& action);
+
+      // One controller and simulator step, adds the reward terms of the measured state, false if terminated
+      bool controlStep();
+
+      // Checks termination of the simulator state, sets the reason
+      bool checkTermination();
+
+      void terminate(const std::string& reason);
+
+      const Settings settings_;
+      legged_locomotion_controller::LocomotionController controller_;
+      std::unique_ptr<Simulator> simulator_;
+
+      size_t controlStepsPerDecision_ = 0;
+      size_t settleSteps_ = 0;
+
+      std::array<ocs2::scalar_t, 3> command_ = {0.0, 0.0, 0.0};
+      Action previousAction_;
+      ocs2::vector_t jointTorques_;
+
+      // Sum of the reward terms of the controller steps of the current decision
+      ocs2::scalar_t rewardSum_ = 0.0;
+      size_t rewardSteps_ = 0;
+
+      ocs2::scalar_t reward_ = 0.0;
+      bool terminated_ = false;
+      std::string terminationReason_;
+  };
+
+} // namespace legged_locomotion_rl
+
+#endif

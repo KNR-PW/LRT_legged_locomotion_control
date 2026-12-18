@@ -1,0 +1,208 @@
+// Copyright (c) 2026, Bartłomiej Krajewski
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+/*
+ * Authors: Bartłomiej Krajewski (https://github.com/BartlomiejK2)
+ */
+
+#include <legged_locomotion_rl/core/LeggedEnvironmentSettings.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+
+#include <boost/property_tree/info_parser.hpp>
+#include <boost/property_tree/ptree.hpp>
+
+#include <ocs2_core/misc/LoadData.h>
+
+namespace legged_locomotion_rl
+{
+  using namespace ocs2;
+
+  namespace
+  {
+    bool isFinite(scalar_t value)
+    {
+      return std::isfinite(value);
+    }
+
+    void checkRange(scalar_t minimum, scalar_t maximum, const std::string& name)
+    {
+      if(!isFinite(minimum) || !isFinite(maximum) || minimum > maximum)
+      {
+        throw std::invalid_argument("[LeggedEnvironmentSettings]: Range of " + name + " is not finite or minimum is "
+          "greater than maximum!");
+      }
+    }
+
+    void checkNotNegative(scalar_t value, const std::string& name)
+    {
+      if(!isFinite(value) || value < 0.0)
+      {
+        throw std::invalid_argument("[LeggedEnvironmentSettings]: " + name + " has to be finite and not negative!");
+      }
+    }
+
+    void checkPositive(scalar_t value, const std::string& name)
+    {
+      if(!isFinite(value) || !(value > 0.0))
+      {
+        throw std::invalid_argument("[LeggedEnvironmentSettings]: " + name + " has to be finite and positive!");
+      }
+    }
+  } // namespace
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  void checkLeggedEnvironmentSettings(const LeggedEnvironmentSettings& settings)
+  {
+    checkPositive(settings.decisionPeriod, "Decision period");
+    checkNotNegative(settings.settleDuration, "Settle duration");
+
+    checkPositive(settings.initialBaseHeight, "Initial base height");
+    if(!std::all_of(settings.initialJointPositions.begin(), settings.initialJointPositions.end(), isFinite))
+    {
+      throw std::invalid_argument("[LeggedEnvironmentSettings]: Initial joint positions are not finite!");
+    }
+    checkNotNegative(settings.initialJointPositionNoise, "Initial joint position noise");
+
+    checkRange(settings.minimumHeadingVelocity, settings.maximumHeadingVelocity, "heading velocity");
+    checkRange(settings.minimumLateralVelocity, settings.maximumLateralVelocity, "lateral velocity");
+    checkRange(settings.minimumYawRate, settings.maximumYawRate, "yaw rate");
+
+    checkRange(settings.minimumSteppingFrequency, settings.maximumSteppingFrequency, "stepping frequency");
+    checkNotNegative(settings.minimumSteppingFrequency, "Minimum stepping frequency");
+    checkRange(settings.minimumSwingRatio, settings.maximumSwingRatio, "swing ratio");
+    if(settings.minimumSwingRatio < 0.0 || settings.maximumSwingRatio > 1.0)
+    {
+      throw std::invalid_argument("[LeggedEnvironmentSettings]: Swing ratio range has to be in [0, 1]!");
+    }
+    checkNotNegative(settings.maximumForce, "Maximum force");
+    checkNotNegative(settings.maximumTorque, "Maximum torque");
+    if(!isFinite(settings.phaseOffsetStep) || settings.phaseOffsetStep < 0.0 || settings.phaseOffsetStep > 0.5)
+    {
+      throw std::invalid_argument("[LeggedEnvironmentSettings]: Phase offset step has to be in [0, 0.5]!");
+    }
+
+    checkPositive(settings.linearVelocityScale, "Linear velocity scale");
+    checkPositive(settings.angularVelocityScale, "Angular velocity scale");
+    checkPositive(settings.jointVelocityScale, "Joint velocity scale");
+    checkPositive(settings.jointTorqueScale, "Joint torque scale");
+    checkPositive(settings.maximumTimeToContactSwitch, "Maximum time to contact switch");
+
+    checkNotNegative(settings.linearVelocityWeight, "Linear velocity weight");
+    checkNotNegative(settings.angularVelocityWeight, "Angular velocity weight");
+    checkNotNegative(settings.energyWeight, "Energy weight");
+    checkNotNegative(settings.torqueWeight, "Torque weight");
+    checkNotNegative(settings.actionRateWeight, "Action rate weight");
+    checkNotNegative(settings.terminationPenalty, "Termination penalty");
+
+    checkNotNegative(settings.minimumBaseHeight, "Minimum base height");
+    if(!isFinite(settings.maximumTilt) || !(settings.maximumTilt > 0.0) || settings.maximumTilt > M_PI)
+    {
+      throw std::invalid_argument("[LeggedEnvironmentSettings]: Maximum tilt has to be in (0, pi]!");
+    }
+    if(settings.maximumConsecutiveWbcFailures == 0)
+    {
+      throw std::invalid_argument("[LeggedEnvironmentSettings]: Maximum consecutive WBC failures has to be positive!");
+    }
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  LeggedEnvironmentSettings loadLeggedEnvironmentSettings(const std::string& filename,
+    const std::string& fieldName, bool verbose)
+  {
+    boost::property_tree::ptree pt;
+    boost::property_tree::read_info(filename, pt);
+
+    if(verbose)
+    {
+      std::cerr << "\n #### Legged Locomotion RL Environment Settings:";
+      std::cerr << "\n #### =============================================================================\n";
+    }
+
+    LeggedEnvironmentSettings settings;
+
+    // Every value is required
+    const auto load = [&](const std::string& name, auto& value)
+    {
+      const std::string key = fieldName + "." + name;
+      if(!pt.get_child_optional(key))
+      {
+        throw std::invalid_argument("[LeggedEnvironmentSettings]: " + key + " must be set!");
+      }
+      loadData::loadPtreeValue(pt, value, key, verbose);
+    };
+
+    load("decisionPeriod", settings.decisionPeriod);
+    load("settleDuration", settings.settleDuration);
+
+    load("initialBaseHeight", settings.initialBaseHeight);
+    const std::string jointPositionsName = fieldName + ".initialJointPositions";
+    if(!pt.get_child_optional(jointPositionsName))
+    {
+      throw std::invalid_argument("[LeggedEnvironmentSettings]: " + jointPositionsName + " must be set!");
+    }
+    loadData::loadStdVector(filename, jointPositionsName, settings.initialJointPositions, verbose);
+    load("initialJointPositionNoise", settings.initialJointPositionNoise);
+
+    load("minimumHeadingVelocity", settings.minimumHeadingVelocity);
+    load("maximumHeadingVelocity", settings.maximumHeadingVelocity);
+    load("minimumLateralVelocity", settings.minimumLateralVelocity);
+    load("maximumLateralVelocity", settings.maximumLateralVelocity);
+    load("minimumYawRate", settings.minimumYawRate);
+    load("maximumYawRate", settings.maximumYawRate);
+
+    load("minimumSteppingFrequency", settings.minimumSteppingFrequency);
+    load("maximumSteppingFrequency", settings.maximumSteppingFrequency);
+    load("minimumSwingRatio", settings.minimumSwingRatio);
+    load("maximumSwingRatio", settings.maximumSwingRatio);
+    load("maximumForce", settings.maximumForce);
+    load("maximumTorque", settings.maximumTorque);
+    load("phaseOffsetStep", settings.phaseOffsetStep);
+
+    load("linearVelocityScale", settings.linearVelocityScale);
+    load("angularVelocityScale", settings.angularVelocityScale);
+    load("jointVelocityScale", settings.jointVelocityScale);
+    load("jointTorqueScale", settings.jointTorqueScale);
+    load("maximumTimeToContactSwitch", settings.maximumTimeToContactSwitch);
+
+    load("linearVelocityWeight", settings.linearVelocityWeight);
+    load("angularVelocityWeight", settings.angularVelocityWeight);
+    load("energyWeight", settings.energyWeight);
+    load("torqueWeight", settings.torqueWeight);
+    load("actionRateWeight", settings.actionRateWeight);
+    load("terminationPenalty", settings.terminationPenalty);
+
+    load("minimumBaseHeight", settings.minimumBaseHeight);
+    load("maximumTilt", settings.maximumTilt);
+    load("maximumConsecutiveWbcFailures", settings.maximumConsecutiveWbcFailures);
+
+    checkLeggedEnvironmentSettings(settings);
+
+    if(verbose)
+    {
+      std::cerr << " #### =============================================================================" <<
+      std::endl;
+    }
+
+    return settings;
+  }
+} // namespace legged_locomotion_rl

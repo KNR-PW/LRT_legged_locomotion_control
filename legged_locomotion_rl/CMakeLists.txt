@@ -1,0 +1,119 @@
+cmake_minimum_required(VERSION 3.16)
+project(legged_locomotion_rl)
+
+if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+
+set(CMAKE_CXX_STANDARD 17)
+
+##################
+## Dependencies ##
+##################
+find_package(ament_cmake REQUIRED)
+find_package(Threads REQUIRED)
+
+set(THIS_PACKAGE_DEPENDS
+  ocs2_core
+  legged_locomotion_controller
+)
+
+foreach(Dependency IN ITEMS ${THIS_PACKAGE_DEPENDS})
+  find_package(${Dependency} REQUIRED)
+endforeach()
+
+# RLtools (header only), sources in this repository
+set(RL_TOOLS_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../rl-tools/include" CACHE PATH "RLtools include directory")
+if(NOT EXISTS "${RL_TOOLS_INCLUDE_DIR}/rl_tools/rl_tools.h")
+  message(FATAL_ERROR "RLtools not found in RL_TOOLS_INCLUDE_DIR: ${RL_TOOLS_INCLUDE_DIR}")
+endif()
+
+# Robot configs of the MPC and WBC nodes (sources of this repository), default arguments of the training
+set(MPC_CONFIG_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../legged_locomotion_mpc_ros2/config")
+set(WBC_CONFIG_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../legged_whole_body_control_ros2/config")
+
+###########
+## Build ##
+###########
+
+# Environment without RLtools
+add_library(${PROJECT_NAME}
+  src/core/LeggedEnvironment.cpp
+  src/core/LeggedEnvironmentSettings.cpp
+)
+
+target_include_directories(${PROJECT_NAME}
+  PUBLIC
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+  "$<INSTALL_INTERFACE:include/${PROJECT_NAME}>"
+)
+
+ament_target_dependencies(${PROJECT_NAME} ${THIS_PACKAGE_DEPENDS})
+
+# SAC training (RLtools), no BLAS, HDF5 and Tensorboard backends
+add_executable(train_sac
+  src/train_sac.cpp
+)
+target_include_directories(train_sac PRIVATE "${RL_TOOLS_INCLUDE_DIR}")
+target_link_libraries(train_sac ${PROJECT_NAME} Threads::Threads)
+target_compile_definitions(train_sac PRIVATE
+  RL_TOOLS_BACKEND_DISABLE_BLAS
+  RL_TOOLS_DISABLE_HDF5
+  RL_TOOLS_DISABLE_TENSORBOARD
+  ENVIRONMENT_CONFIG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/legged_environment.info"
+  MPC_CONFIG_DIRECTORY="${MPC_CONFIG_DIRECTORY}"
+  WBC_CONFIG_DIRECTORY="${WBC_CONFIG_DIRECTORY}"
+)
+# RLtools headers have many unused variables and typedefs
+target_compile_options(train_sac PRIVATE -Wno-unused-parameter -Wno-unused-variable -Wno-unused-local-typedefs
+  -Wno-unused-but-set-variable)
+
+#############
+## Install ##
+#############
+
+install(TARGETS
+  ${PROJECT_NAME}
+  EXPORT export_${PROJECT_NAME}
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION lib/${PROJECT_NAME}
+)
+
+install(TARGETS train_sac
+  DESTINATION lib/${PROJECT_NAME}
+)
+
+install(
+  DIRECTORY include/
+  DESTINATION include/${PROJECT_NAME}
+)
+
+install(
+  DIRECTORY config
+  DESTINATION share/${PROJECT_NAME}
+)
+
+ament_export_dependencies(${THIS_PACKAGE_DEPENDS})
+ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
+
+#############
+## Testing ##
+#############
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+
+  ament_add_gtest(${PROJECT_NAME}_test
+    test/LeggedEnvironmentTest.cpp
+    TIMEOUT 600
+  )
+  target_compile_definitions(${PROJECT_NAME}_test PRIVATE
+    ENVIRONMENT_CONFIG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/legged_environment.info"
+    MPC_CONFIG_DIRECTORY="${MPC_CONFIG_DIRECTORY}"
+    WBC_CONFIG_DIRECTORY="${WBC_CONFIG_DIRECTORY}"
+  )
+  ament_target_dependencies(${PROJECT_NAME}_test ${THIS_PACKAGE_DEPENDS})
+  target_link_libraries(${PROJECT_NAME}_test ${PROJECT_NAME})
+endif()
+
+ament_package()

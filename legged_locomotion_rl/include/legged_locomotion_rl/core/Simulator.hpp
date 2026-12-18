@@ -1,0 +1,75 @@
+// Copyright (c) 2026, Bartłomiej Krajewski
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+/*
+ * Authors: Bartłomiej Krajewski (https://github.com/BartlomiejK2)
+ */
+
+#ifndef __SIMULATOR_CORE_LEGGED_LOCOMOTION_RL__
+#define __SIMULATOR_CORE_LEGGED_LOCOMOTION_RL__
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <ocs2_core/Types.h>
+
+#include <legged_locomotion_controller/LocomotionController.hpp>
+
+namespace legged_locomotion_rl
+{
+  /**
+   * Robot simulator used by the learning environment (e.g. MuJoCo). The state and the command use the joint and
+   * end effector order of the LocomotionController (checked by the environment with the names).
+   */
+  class Simulator
+  {
+    public:
+
+      using RobotState = legged_locomotion_controller::LocomotionController::Observation;
+      using JointCommand = legged_locomotion_controller::LocomotionController::Command;
+
+      virtual ~Simulator() = default;
+
+      /** Names of joints in the order of the state and the command */
+      virtual const std::vector<std::string>& getJointNames() const = 0;
+
+      /** Names of end effectors (contact frames) in the order of the contact flags */
+      virtual const std::vector<std::string>& getEndEffectorNames() const = 0;
+
+      /**
+       * Puts the robot in the state: time, base pose and velocity (base frame), joint positions and velocities.
+       * Contacts of the state are not used, they are computed by the simulator.
+       */
+      virtual void reset(const RobotState& state) = 0;
+
+      /**
+       * Applies the joint command for the duration with the joint controller of the robot (joint torques and
+       * feedback on the desired joint positions and velocities), simulation time grows by the duration.
+       * @param [in] command: joint command of the LocomotionController
+       * @param [in] duration: duration [s], positive
+       */
+      virtual void step(const JointCommand& command, ocs2::scalar_t duration) = 0;
+
+      /** Current state with the contacts of the simulated contact sensors (contactsValid true) */
+      virtual const RobotState& getState() const = 0;
+  };
+
+  /** Creates a new simulator, every environment has its own one */
+  using SimulatorFactory = std::function<std::unique_ptr<Simulator>()>;
+} // namespace legged_locomotion_rl
+
+#endif
