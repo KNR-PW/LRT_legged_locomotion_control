@@ -75,9 +75,17 @@ namespace legged_locomotion_rl
     checkNotNegative(settings.settleDuration, "Settle duration");
 
     checkPositive(settings.initialBaseHeight, "Initial base height");
-    if(!std::all_of(settings.initialJointPositions.begin(), settings.initialJointPositions.end(), isFinite))
+    if(settings.initialJointPositions.empty())
     {
-      throw std::invalid_argument("[LeggedEnvironmentSettings]: Initial joint positions are not finite!");
+      throw std::invalid_argument("[LeggedEnvironmentSettings]: Initial joint positions are empty!");
+    }
+    for(const auto& [jointName, position]: settings.initialJointPositions)
+    {
+      if(!isFinite(position))
+      {
+        throw std::invalid_argument("[LeggedEnvironmentSettings]: Initial position of " + jointName
+          + " is not finite!");
+      }
     }
     checkNotNegative(settings.initialJointPositionNoise, "Initial joint position noise");
 
@@ -161,12 +169,26 @@ namespace legged_locomotion_rl
     load("settleDuration", settings.settleDuration);
 
     load("initialBaseHeight", settings.initialBaseHeight);
+
+    // Block of every joint (joint name of the robot model) with its position
     const std::string jointPositionsName = fieldName + ".initialJointPositions";
-    if(!pt.get_child_optional(jointPositionsName))
+    const auto jointPositions = pt.get_child_optional(jointPositionsName);
+    if(!jointPositions)
     {
       throw std::invalid_argument("[LeggedEnvironmentSettings]: " + jointPositionsName + " must be set!");
     }
-    loadData::loadStdVector(filename, jointPositionsName, settings.initialJointPositions, verbose);
+    for(const auto& joint: *jointPositions)
+    {
+      const std::string& jointName = joint.first;
+      if(settings.initialJointPositions.count(jointName) > 0)
+      {
+        throw std::invalid_argument("[LeggedEnvironmentSettings]: " + jointPositionsName + "." + jointName
+          + " is set more than once!");
+      }
+      scalar_t position = 0.0;
+      load("initialJointPositions." + jointName + ".position", position);
+      settings.initialJointPositions[jointName] = position;
+    }
     load("initialJointPositionNoise", settings.initialJointPositionNoise);
 
     load("minimumHeadingVelocity", settings.minimumHeadingVelocity);

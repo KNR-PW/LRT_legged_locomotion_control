@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -45,7 +46,8 @@ namespace
       void reset(const RobotState& state) override
       {
         state_ = state;
-        state_.contacts = legged_locomotion_controller::contact_flags_t(0b1111);
+        state_.contacts.reset();
+        for(size_t i = 0; i < endEffectorNames_.size(); ++i) state_.contacts.set(i);
         state_.contactsValid = true;
       }
 
@@ -99,6 +101,16 @@ TEST(LeggedEnvironmentSettingsTest, loader)
   EXPECT_THROW(loadLeggedEnvironmentSettings(writeSettingsFile(missingKey), "legged_environment_settings", false),
     std::invalid_argument);
 
+  // Joint block without its position
+  const auto& firstJoint = settings.initialJointPositions.begin()->first;
+  std::string missingPosition = content;
+  const size_t jointPosition = missingPosition.find(firstJoint);
+  ASSERT_NE(jointPosition, std::string::npos);
+  const size_t positionPosition = missingPosition.find("position", jointPosition);
+  missingPosition.replace(positionPosition, std::string("position").size(), "velocity");
+  EXPECT_THROW(loadLeggedEnvironmentSettings(writeSettingsFile(missingPosition), "legged_environment_settings",
+    false), std::invalid_argument);
+
   // Values are checked
   std::string wrongRange = content;
   const size_t swingPosition = wrongRange.find("maximumSwingRatio           0.6");
@@ -128,6 +140,16 @@ TEST(LeggedEnvironmentTest, robotAndSimulatorChecks)
     std::make_unique<StandingSimulator>(jointNames, controller.getEndEffectorNames())), std::invalid_argument);
 
   EXPECT_THROW(LeggedEnvironment(settings, createControllerSettings(), nullptr), std::invalid_argument);
+
+  // Initial position of a joint is missing or of an unknown joint
+  auto missingJoint = settings;
+  missingJoint.initialJointPositions.erase(controller.getJointNames().front());
+  EXPECT_THROW(LeggedEnvironment(missingJoint, createControllerSettings(), createSimulator(controller)),
+    std::invalid_argument);
+  auto unknownJoint = settings;
+  unknownJoint.initialJointPositions["unknown_joint"] = 0.0;
+  EXPECT_THROW(LeggedEnvironment(unknownJoint, createControllerSettings(), createSimulator(controller)),
+    std::invalid_argument);
 
   // Decision period is not a multiple of the WBC period
   auto wrongPeriod = settings;
@@ -171,7 +193,7 @@ TEST(LeggedEnvironmentTest, episode)
   const auto& gait = environment.getController().getGaitParameters();
   EXPECT_NEAR(gait.steppingFrequency, 1.6, 1e-12);
   EXPECT_NEAR(gait.swingRatio, 0.4, 1e-12);
-  ASSERT_EQ(gait.phaseOffsets.size(), 3u);
+  ASSERT_EQ(gait.phaseOffsets.size(), Definitions::PHASE_OFFSETS_DIM);
   EXPECT_NEAR(gait.phaseOffsets[0], -0.5, 1e-12);
   EXPECT_NEAR(gait.phaseOffsets[2], 0.0, 1e-12);
   EXPECT_NEAR(environment.getController().getExternalWrench()(2), 6.0, 1e-12);
@@ -193,6 +215,27 @@ TEST(LeggedEnvironmentTest, episode)
     EXPECT_LE(observation[index + 3], 1.0);
   }
   EXPECT_DOUBLE_EQ(observation[Definitions::PREVIOUS_ACTION_INDEX + Definitions::STEPPING_FREQUENCY_INDEX], -0.2);
+
+  // Initial joint positions by names
+  const auto& jointNames = environment.getController().getJointNames();
+  for(size_t i = 0; i < Definitions::JOINT_NUMBER; ++i)
+  {
+    EXPECT_NEAR(observation[Definitions::JOINT_POSITIONS_INDEX + i], settings.initialJointPositions.at(jointNames[i]),
+      settings.initialJointPositionNoise + 1e-12) << jointNames[i];
+  }
+
+  // Names of the elements with joint and end effector names, all different
+  const auto& endEffectorNames = environment.getController().getEndEffectorNames();
+  const auto& actionNames = environment.getActionNames();
+  const auto& observationNames = environment.getObservationNames();
+  EXPECT_EQ(actionNames[Definitions::PHASE_OFFSETS_INDEX], "phase_offset_" + endEffectorNames[1]);
+  EXPECT_EQ(observationNames[Definitions::JOINT_TORQUES_INDEX], "joint_torque_" + jointNames[0]);
+  EXPECT_EQ(observationNames[Definitions::CONTACTS_INDEX + 2], "time_to_touchdown_" + endEffectorNames[0]);
+  EXPECT_EQ(observationNames[Definitions::PREVIOUS_ACTION_INDEX + Definitions::WRENCH_INDEX],
+    "previous_wrench_force_x");
+  const std::set<std::string> uniqueNames(observationNames.begin(), observationNames.end());
+  EXPECT_EQ(uniqueNames.size(), Definitions::OBSERVATION_DIM);
+  for(const auto& name: observationNames) EXPECT_FALSE(name.empty());
 
   // Actions out of range are clipped
   action.fill(5.0);

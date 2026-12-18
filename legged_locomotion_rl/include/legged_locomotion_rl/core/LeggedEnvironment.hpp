@@ -41,10 +41,14 @@ namespace legged_locomotion_rl
    * wrench of the MPC and WBC (LocomotionController) to follow a base velocity command. One environment step
    * (decision of the policy) is several steps of the controller and the simulator.
    *
+   * Joints and end effectors are in the order of the controller (robot model of the MPC: joints of the URDF,
+   * end effectors of endEffectorThreeDofNames, then endEffectorSixDofNames), every element of the action and the
+   * observation has a name with the joint or end effector name (getActionNames(), getObservationNames()).
+   *
    * Action (every value in [-1, 1], clipped, Definitions::ACTION_DIM):
-   *  [0] stepping frequency f, [1] swing ratio (phi_krok), then phase offsets (delta phi_i of end effectors
-   *  1, 2, ... relative to end effector 0), then virtual external wrench F_Z (force, torque) acting at the base
-   *  frame origin in the base frame
+   *  stepping frequency f, swing ratio (phi_krok), phase offsets (delta phi_i of end effectors 1, 2, ...
+   *  relative to end effector 0), virtual external wrench F_Z (force, torque) acting at the base frame origin
+   *  in the base frame
    *
    * Observation (scaled by the settings, Definitions::OBSERVATION_DIM):
    *  commanded base linear velocity (3) and angular velocity (3) in the base frame, measured base linear velocity
@@ -69,6 +73,9 @@ namespace legged_locomotion_rl
       using UniformDistribution = std::function<ocs2::scalar_t(ocs2::scalar_t minimum, ocs2::scalar_t maximum)>;
 
       using Settings = LeggedEnvironmentSettings;
+
+      using ActionNames = std::array<std::string, Definitions::ACTION_DIM>;
+      using ObservationNames = std::array<std::string, Definitions::OBSERVATION_DIM>;
 
       /**
        * @param [in] settings: environment settings
@@ -107,6 +114,18 @@ namespace legged_locomotion_rl
       /** Diverged MPC solutions of the last step (penalized) */
       size_t getMpcDivergences() const { return mpcDivergences_; }
 
+      /**
+       * Names of the action elements, e.g. "stepping_frequency", "phase_offset_<end effector>" (relative to the
+       * first end effector), "wrench_force_x"
+       */
+      const ActionNames& getActionNames() const { return actionNames_; }
+
+      /**
+       * Names of the observation elements, e.g. "base_height", "joint_position_<joint>",
+       * "time_to_touchdown_<end effector>", "previous_<action name>"
+       */
+      const ObservationNames& getObservationNames() const { return observationNames_; }
+
       /** Base velocity command of the episode: heading, lateral, yaw rate */
       const std::array<ocs2::scalar_t, 3>& getCommand() const { return command_; }
 
@@ -135,6 +154,12 @@ namespace legged_locomotion_rl
 
       size_t controlStepsPerDecision_ = 0;
       size_t settleSteps_ = 0;
+
+      // Initial joint positions of the settings in the joint order of the controller
+      ocs2::vector_t initialJointPositions_;
+
+      ActionNames actionNames_;
+      ObservationNames observationNames_;
 
       std::array<ocs2::scalar_t, 3> command_ = {0.0, 0.0, 0.0};
       Action previousAction_;

@@ -20,8 +20,8 @@
 #ifndef __LEGGED_ENVIRONMENT_SETTINGS_CORE_LEGGED_LOCOMOTION_RL__
 #define __LEGGED_ENVIRONMENT_SETTINGS_CORE_LEGGED_LOCOMOTION_RL__
 
+#include <map>
 #include <string>
-#include <vector>
 
 #include <ocs2_core/Types.h>
 
@@ -30,16 +30,19 @@ namespace legged_locomotion_rl
   /** Settings of the LeggedEnvironment (config/legged_environment.info) */
   struct LeggedEnvironmentSettings
   {
-    // Duration of one decision of the policy [s], multiple of the controller period
+    // Duration of one decision of the policy [s], an integer number of controller (WBC) steps
+    // (LocomotionController::getControlPeriod(), checked by the LeggedEnvironment)
     ocs2::scalar_t decisionPeriod = 0.1;
 
-    // Standing of the robot after reset before the first decision [s] (contacts settle)
+    // Standing of the robot after reset before the first decision [s] (contacts settle), an integer number of
+    // controller (WBC) steps
     ocs2::scalar_t settleDuration = 0.5;
 
-    // Initial state: base height [m] and joint positions in the joint order of the controller [rad],
-    // joint positions get uniform noise in [-initialJointPositionNoise, initialJointPositionNoise]
+    // Initial state: base height [m] and joint positions by joint names of the robot model [rad] (every joint
+    // of the controller, checked by the LeggedEnvironment), joint positions get uniform noise in
+    // [-initialJointPositionNoise, initialJointPositionNoise]
     ocs2::scalar_t initialBaseHeight = 0.4;
-    std::vector<ocs2::scalar_t> initialJointPositions;
+    std::map<std::string, ocs2::scalar_t> initialJointPositions;
     ocs2::scalar_t initialJointPositionNoise = 0.0;
 
     // Base velocity command of an episode, uniform in the ranges (base frame) [m/s], [rad/s]
@@ -90,7 +93,7 @@ namespace legged_locomotion_rl
   };
 
   /**
-   * Checks values of LeggedEnvironment settings (joint number is checked with the robot by the LeggedEnvironment),
+   * Checks values of LeggedEnvironment settings (joint names are checked with the robot by the LeggedEnvironment),
    * throws std::invalid_argument when they are invalid
    * @param [in] settings: LeggedEnvironment settings
    */

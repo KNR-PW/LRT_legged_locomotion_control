@@ -1,29 +1,67 @@
 ; Learning environment of the adaptive gait subsystem (LeggedEnvironment), every key is required
 legged_environment_settings
 {
-  ; Duration of one decision of the policy [s], multiple of the WBC period (0.002 s)
+  ; Duration of one decision of the policy [s], an integer number of WBC steps
+  ; (WBC period: 1 / desiredFrequency of the WBC config, e.g. 0.1 s = 50 steps of 0.002 s)
   decisionPeriod              0.1
 
-  ; Standing after reset before the first decision [s], multiple of the WBC period
+  ; Standing after reset before the first decision [s] (contacts settle), an integer number of WBC steps
+  ; (e.g. 0.5 s = 250 steps of 0.002 s)
   settleDuration              0.5
 
-  ; Initial state: base height [m], joint positions in the joint order of the model [rad]
-  ; (LF, LR, RF, RR legs, joints T, H, K of every leg) with uniform noise [rad]
+  ; Initial state: base height [m], position of every joint of the robot model by its name [rad]
+  ; with uniform noise [rad]
   initialBaseHeight           0.4
   initialJointPositions
   {
-    [0]   0.0
-    [1]  -0.8
-    [2]   1.6
-    [3]   0.0
-    [4]  -0.8
-    [5]   1.6
-    [6]   0.0
-    [7]  -0.8
-    [8]   1.6
-    [9]   0.0
-    [10] -0.8
-    [11]  1.6
+    LFT_joint
+    {
+      position 0.0
+    }
+    LFH_joint
+    {
+      position -0.8
+    }
+    LFK_joint
+    {
+      position 1.6
+    }
+    LRT_joint
+    {
+      position 0.0
+    }
+    LRH_joint
+    {
+      position -0.8
+    }
+    LRK_joint
+    {
+      position 1.6
+    }
+    RFT_joint
+    {
+      position 0.0
+    }
+    RFH_joint
+    {
+      position -0.8
+    }
+    RFK_joint
+    {
+      position 1.6
+    }
+    RRT_joint
+    {
+      position 0.0
+    }
+    RRH_joint
+    {
+      position -0.8
+    }
+    RRK_joint
+    {
+      position 1.6
+    }
   }
   initialJointPositionNoise   0.05
 

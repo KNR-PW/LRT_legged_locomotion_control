@@ -35,16 +35,70 @@ namespace legged_locomotion_rl
     // Periods closer than this are equal
     constexpr scalar_t timeEpsilon = 1e-9;
 
-    // Number of controller periods in the duration, it has to be a multiple of the period
+    // Number of controller steps of the period in the duration [s], the duration has to be an integer number of
+    // steps
     size_t getStepNumber(scalar_t duration, scalar_t period, const std::string& name)
     {
       const scalar_t steps = std::round(duration / period);
       if(std::abs(steps * period - duration) > timeEpsilon)
       {
-        throw std::invalid_argument("[LeggedEnvironment]: " + name + " has to be a multiple of the controller "
-          "period (" + std::to_string(period) + " s)!");
+        throw std::invalid_argument("[LeggedEnvironment]: " + name + " has to be an integer number of controller "
+          "steps of " + std::to_string(period) + " s!");
       }
       return static_cast<size_t>(steps);
+    }
+
+    const std::array<std::string, 3> axes = {"x", "y", "z"};
+
+    LeggedEnvironment::ActionNames createActionNames(const std::vector<std::string>& endEffectorNames)
+    {
+      LeggedEnvironment::ActionNames names;
+      names[Definitions::STEPPING_FREQUENCY_INDEX] = "stepping_frequency";
+      names[Definitions::SWING_RATIO_INDEX] = "swing_ratio";
+      for(size_t i = 0; i < Definitions::PHASE_OFFSETS_DIM; ++i)
+      {
+        names[Definitions::PHASE_OFFSETS_INDEX + i] = "phase_offset_" + endEffectorNames[i + 1];
+      }
+      for(size_t i = 0; i < 3; ++i)
+      {
+        names[Definitions::WRENCH_INDEX + i] = "wrench_force_" + axes[i];
+        names[Definitions::WRENCH_INDEX + 3 + i] = "wrench_torque_" + axes[i];
+      }
+      return names;
+    }
+
+    LeggedEnvironment::ObservationNames createObservationNames(const std::vector<std::string>& jointNames,
+      const std::vector<std::string>& endEffectorNames, const LeggedEnvironment::ActionNames& actionNames)
+    {
+      LeggedEnvironment::ObservationNames names;
+      for(size_t i = 0; i < 3; ++i)
+      {
+        names[Definitions::COMMAND_INDEX + i] = "command_linear_velocity_" + axes[i];
+        names[Definitions::COMMAND_INDEX + 3 + i] = "command_angular_velocity_" + axes[i];
+        names[Definitions::BASE_VELOCITY_INDEX + i] = "base_linear_velocity_" + axes[i];
+        names[Definitions::BASE_VELOCITY_INDEX + 3 + i] = "base_angular_velocity_" + axes[i];
+        names[Definitions::GRAVITY_INDEX + i] = "gravity_" + axes[i];
+      }
+      names[Definitions::BASE_HEIGHT_INDEX] = "base_height";
+      for(size_t i = 0; i < Definitions::JOINT_NUMBER; ++i)
+      {
+        names[Definitions::JOINT_POSITIONS_INDEX + i] = "joint_position_" + jointNames[i];
+        names[Definitions::JOINT_VELOCITIES_INDEX + i] = "joint_velocity_" + jointNames[i];
+        names[Definitions::JOINT_TORQUES_INDEX + i] = "joint_torque_" + jointNames[i];
+      }
+      for(size_t i = 0; i < Definitions::END_EFFECTOR_NUMBER; ++i)
+      {
+        const size_t index = Definitions::CONTACTS_INDEX + Definitions::CONTACT_DIM * i;
+        names[index] = "planned_contact_" + endEffectorNames[i];
+        names[index + 1] = "measured_contact_" + endEffectorNames[i];
+        names[index + 2] = "time_to_touchdown_" + endEffectorNames[i];
+        names[index + 3] = "time_to_lift_off_" + endEffectorNames[i];
+      }
+      for(size_t i = 0; i < Definitions::ACTION_DIM; ++i)
+      {
+        names[Definitions::PREVIOUS_ACTION_INDEX + i] = "previous_" + actionNames[i];
+      }
+      return names;
     }
 
     // Gravity unit vector in the base frame
@@ -85,10 +139,28 @@ namespace legged_locomotion_rl
         "controller differ (names or order)!");
     }
 
-    if(settings_.initialJointPositions.size() != Definitions::JOINT_NUMBER)
+    // Initial joint positions by joint names: every joint of the controller, no other names
+    const auto& jointNames = controller_.getJointNames();
+    initialJointPositions_ = vector_t::Zero(Definitions::JOINT_NUMBER);
+    for(size_t i = 0; i < Definitions::JOINT_NUMBER; ++i)
     {
-      throw std::invalid_argument("[LeggedEnvironment]: Wrong number of initial joint positions!");
+      const auto position = settings_.initialJointPositions.find(jointNames[i]);
+      if(position == settings_.initialJointPositions.end())
+      {
+        throw std::invalid_argument("[LeggedEnvironment]: Initial position of " + jointNames[i] + " is missing!");
+      }
+      initialJointPositions_(i) = position->second;
     }
+    for(const auto& [jointName, position]: settings_.initialJointPositions)
+    {
+      if(std::find(jointNames.begin(), jointNames.end(), jointName) == jointNames.end())
+      {
+        throw std::invalid_argument("[LeggedEnvironment]: Initial position of unknown joint " + jointName + "!");
+      }
+    }
+
+    actionNames_ = createActionNames(controller_.getEndEffectorNames());
+    observationNames_ = createObservationNames(jointNames, controller_.getEndEffectorNames(), actionNames_);
 
     const scalar_t controlPeriod = controller_.getControlPeriod();
     controlStepsPerDecision_ = getStepNumber(settings_.decisionPeriod, controlPeriod, "Decision period");
@@ -118,7 +190,7 @@ namespace legged_locomotion_rl
     initialState.jointVelocities = vector_t::Zero(Definitions::JOINT_NUMBER);
     for(size_t i = 0; i < Definitions::JOINT_NUMBER; ++i)
     {
-      initialState.jointPositions(i) = settings_.initialJointPositions[i]
+      initialState.jointPositions(i) = initialJointPositions_(i)
         + uniform(-settings_.initialJointPositionNoise, settings_.initialJointPositionNoise);
     }
 
