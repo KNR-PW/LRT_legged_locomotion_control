@@ -353,7 +353,7 @@ namespace legged_locomotion_rl
     }
     controller_.setGait(gait);
 
-    // Virtual external wrench F_Z of the MPC and WBC model
+    // Virtual external wrench of the MPC and WBC model
     legged_locomotion_controller::vector6_t wrench;
     for(size_t i = 0; i < 3; ++i)
     {

@@ -34,17 +34,17 @@ namespace legged_locomotion_rl
   {
     /** Action */
 
-    // Stepping frequency f
+    // Stepping frequency
     static constexpr size_t STEPPING_FREQUENCY_INDEX = 0;
 
-    // Swing ratio (phi_krok)
+    // Swing ratio
     static constexpr size_t SWING_RATIO_INDEX = STEPPING_FREQUENCY_INDEX + 1;
 
-    // Phase offsets (delta phi_i) of end effectors 1, 2, ... relative to end effector 0
+    // Phase offsets of end effectors 1, 2, ... relative to end effector 0
     static constexpr size_t PHASE_OFFSETS_INDEX = SWING_RATIO_INDEX + 1;
     static constexpr size_t PHASE_OFFSETS_DIM = END_EFFECTOR_NUMBER - 1;
 
-    // Virtual external wrench F_Z: force, torque
+    // Virtual external wrench: force, torque
     static constexpr size_t WRENCH_INDEX = PHASE_OFFSETS_INDEX + PHASE_OFFSETS_DIM;
     static constexpr size_t WRENCH_DIM = 6;
 

@@ -93,7 +93,8 @@ legged_environment_settings
   jointTorqueScale            30.0
   maximumTimeToContactSwitch  1.0
 
-  ; Reward weights: exp(-|v* - v|^2), exp(-|w* - w|^2), |tau * dq|^2, |tau|^2, |u_t - u_t-1|^2, termination
+  ; Reward weights: exp(-|base linear velocity error|^2), exp(-|base angular velocity error|^2),
+  ; |joint torques * joint velocities|^2, |joint torques|^2, |action - previous action|^2, termination
   linearVelocityWeight        1.0
   angularVelocityWeight       0.5
   energyWeight                1.0e-6

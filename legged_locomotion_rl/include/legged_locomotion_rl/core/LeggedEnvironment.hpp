@@ -46,9 +46,8 @@ namespace legged_locomotion_rl
    * observation has a name with the joint or end effector name (getActionNames(), getObservationNames()).
    *
    * Action (every value in [-1, 1], clipped, Definitions::ACTION_DIM):
-   *  stepping frequency f, swing ratio (phi_krok), phase offsets (delta phi_i of end effectors 1, 2, ...
-   *  relative to end effector 0), virtual external wrench F_Z (force, torque) acting at the base frame origin
-   *  in the base frame
+   *  stepping frequency, swing ratio, phase offsets of end effectors 1, 2, ... relative to end effector 0,
+   *  virtual external wrench (force, torque) acting at the base frame origin in the base frame
    *
    * Observation (scaled by the settings, Definitions::OBSERVATION_DIM):
    *  commanded base linear velocity (3) and angular velocity (3) in the base frame, measured base linear velocity
@@ -56,11 +55,15 @@ namespace legged_locomotion_rl
    *  joint positions, velocities and torques, per end effector: planned contact flag, measured contact flag,
    *  time to touchdown and time to lift off (clipped and divided by maximumTimeToContactSwitch), previous action
    *
-   * Reward (mean over the controller steps of a decision, then the action rate and termination terms):
-   *  R = wv exp(-|v* - v|^2) + ww exp(-|w* - w|^2) - we |tau * dq|^2 - wtau |tau|^2 - wu |u_t - u_t-1|^2
-   *      - mpcDivergencePenalty n_diverged - terminationPenalty (terminated)
-   *  with joint torques and velocities (joint space), v and w in the base frame, n_diverged: diverged MPC
-   *  solutions of the decision
+   * Reward (mean of the controller steps of a decision, then the terms of the decision):
+   *  + linearVelocityWeight * exp(-|commanded - measured base linear velocity|^2)
+   *  + angularVelocityWeight * exp(-|commanded - measured base angular velocity|^2)
+   *  - energyWeight * |joint torques * joint velocities (elementwise)|^2
+   *  - torqueWeight * |joint torques|^2
+   *  - actionRateWeight * |action - previous action|^2
+   *  - mpcDivergencePenalty * number of diverged MPC solutions of the decision
+   *  - terminationPenalty (episode ended)
+   *  with joint torques and velocities in the joint space, base velocities in the base frame
    */
   class LeggedEnvironment
   {
