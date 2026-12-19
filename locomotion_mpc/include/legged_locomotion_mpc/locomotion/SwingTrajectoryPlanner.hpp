@@ -50,7 +50,10 @@ namespace legged_locomotion_mpc
         /** Update terrain model */
         void updateTerrain(const terrain_model::TerrainModel& terrainModel);
         
-        /** Update dynamic settings */
+        /**
+         * Update dynamic settings. They are used by swings that start after the update, a swing in progress
+         * keeps the settings from its lift off, so its reference does not jump.
+         */
         void updateDynamicSettings(const DynamicSettings& newDynamicSettings);
 
         /** Access the SDF of the current terrain model */ 
@@ -176,6 +179,7 @@ namespace legged_locomotion_mpc
 
       private:
 
+        // Saves the last contact and the current swing profile for the swing after it
         void updateLastContact(size_t endEffectorIndex, ocs2::scalar_t expectedLiftOff,
           const vector3_t& currentFootPosition, const terrain_model::TerrainModel& terrainModel);
         
@@ -219,6 +223,10 @@ namespace legged_locomotion_mpc
         ocs2::ModeSchedule modeSchedule_;
 
         std::vector<std::pair<ocs2::scalar_t, terrain_model::TerrainPlane>> lastContacts_;
+
+        // Swing profiles from the last contacts, used by swings in progress
+        std::vector<SwingPhase::SwingProfile> liftOffSwingProfiles_;
+
         std::vector<std::vector<std::unique_ptr<FootPhase>>> feetNormalTrajectories_;
         std::vector<std::vector<ocs2::scalar_t>> feetNormalTrajectoriesEvents_;
 

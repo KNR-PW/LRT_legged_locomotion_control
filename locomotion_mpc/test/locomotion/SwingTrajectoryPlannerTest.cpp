@@ -607,6 +607,94 @@ TEST(SwingTrajectoryPlannerTest, Troting)
   }
 }
 
+TEST(SwingTrajectoryPlannerTest, swingInProgressKeepsDynamicSettings)
+{
+  ocs2::PinocchioInterface interface = createPinocchioInterfaceFromUrdfFile(meldogWithBaseLinkUrdfFile, baseLink);
+  const FloatingBaseModelInfo modelInfo = createFloatingBaseModelInfo(interface, meldog3DofContactNames,
+    meldog6DofContactNames);
+  PinocchioForwardEndEffectorKinematicsCppAd forwardKinematics(interface, modelInfo, "meldogForwardKinematics");
+
+  ModelSettings modelSettings;
+  modelSettings.baseLinkName = baseLink;
+  modelSettings.endEffectorThreeDofNames = meldog3DofContactNames;
+  modelSettings.endEffectorSixDofNames = meldog6DofContactNames;
+  modelSettings.hipFrameNames = meldogHipNames;
+  OverExtensionPenalty::Settings penaltySettings;
+  OverExtensionPenalty penalty(interface, modelSettings, penaltySettings, modelInfo, "over_extension_penalty");
+
+  SwingTrajectoryPlanner::StaticSettings staticSettings;
+  staticSettings.endEffectorHeightsAboveTerrain.assign(4, 0.0);
+
+  SwingTrajectoryPlanner::DynamicSettings lowSwing;
+  lowSwing.phases.assign(4, 0.5);
+  lowSwing.swingHeights.assign(4, 0.1);
+  lowSwing.tangentialProgresses.assign(4, 0.5);
+  lowSwing.tangentialVelocityFactors.assign(4, 1.0);
+  SwingTrajectoryPlanner::DynamicSettings highSwing = lowSwing;
+  highSwing.swingHeights.assign(4, 0.15);
+
+  const PlanarTerrainModel terrainModel(TerrainPlane(vector3_t::Zero(), matrix3_t::Identity()));
+  SwingTrajectoryPlanner swingPlanner(modelInfo, staticSettings, lowSwing, forwardKinematics, penalty);
+  swingPlanner.updateInvertedPendulumHeight(0.35);
+  swingPlanner.updateTerrain(terrainModel);
+
+  // Robot stands in place
+  SystemObservation observation;
+  observation.state = vector_t::Zero(modelInfo.stateDim);
+  observation.input = vector_t::Zero(modelInfo.inputDim);
+  observation.state(8) = 0.35;
+  access_helper_functions::getJointPositions(observation.state, modelInfo) << 0, -0.785398163, 1.570796326,
+    0, -0.785398163, 1.570796326, 0, -0.785398163, 1.570796326, 0, -0.785398163, 1.570796326;
+  const TargetTrajectories trajectory({0.0, 3.0}, {observation.state, observation.state},
+    {observation.input, observation.input});
+
+  // End effectors 1 and 2 swing in (0.3, 0.6) and (0.9, 1.2)
+  const ModeSchedule fullModeSchedule({0.3, 0.6, 0.9, 1.2}, {15, 9, 15, 9, 15});
+  const size_t swingIndex = 1;
+  const scalar_t firstMidpoint = 0.45;
+  const scalar_t secondMidpoint = 1.05;
+  const auto update = [&](scalar_t initTime)
+  {
+    // Mode schedule starts with the current mode, as from the GaitPlanner
+    ModeSchedule modeSchedule = fullModeSchedule;
+    while(modeSchedule.eventTimes.front() < initTime)
+    {
+      modeSchedule.eventTimes.erase(modeSchedule.eventTimes.begin());
+      modeSchedule.modeSequence.erase(modeSchedule.modeSequence.begin());
+    }
+    swingPlanner.updateSwingMotions(initTime, initTime + 1.0, observation, trajectory, modeSchedule);
+  };
+  const auto getHeight = [&](scalar_t time)
+  {
+    return swingPlanner.getEndEffectorPositions(time)[swingIndex].z();
+  };
+
+  update(0.1);
+  const scalar_t lowHeight = getHeight(firstMidpoint);
+
+  // Before lift off new settings change the next swing
+  swingPlanner.updateDynamicSettings(highSwing);
+  update(0.15);
+  const scalar_t highHeight = getHeight(firstMidpoint);
+  EXPECT_GT(highHeight, lowHeight + 0.04);
+  swingPlanner.updateDynamicSettings(lowSwing);
+  update(0.2);
+  EXPECT_NEAR(getHeight(firstMidpoint), lowHeight, 1e-9);
+
+  // Swing in progress keeps its settings, the next one uses the new ones
+  swingPlanner.updateDynamicSettings(highSwing);
+  update(0.4);
+  EXPECT_NEAR(getHeight(firstMidpoint), lowHeight, 1e-9);
+  EXPECT_GT(getHeight(secondMidpoint), lowHeight + 0.04);
+  update(0.5);
+  EXPECT_NEAR(getHeight(firstMidpoint), lowHeight, 1e-9);
+
+  // After a contact the next swing has the new settings also when it is in progress
+  update(0.7);
+  update(1.0);
+  EXPECT_GT(getHeight(secondMidpoint), lowHeight + 0.04);
+}
+
 TEST(SwingTrajectoryPlannerTest, loaders)
 {
   const std::string filePath = meldogConfigFolder + "swing_trajectory_planner_settings.info";

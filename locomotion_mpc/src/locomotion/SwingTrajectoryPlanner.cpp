@@ -82,6 +82,12 @@ namespace legged_locomotion_mpc
 
       nominalFootholdsPerLeg_.resize(modelInfo_.numThreeDofContacts + modelInfo_.numSixDofContacts);
       heuristicFootholdsPerLeg_.resize(modelInfo_.numThreeDofContacts + modelInfo_.numSixDofContacts);
+
+      // Used if the first planned motion starts with swing
+      for(size_t i = 0; i < lastContacts_.size(); ++i)
+      {
+        liftOffSwingProfiles_.push_back(getDynamicSwingProfile(i));
+      }
     }
 
     void SwingTrajectoryPlanner::updateInvertedPendulumHeight(
@@ -380,7 +386,8 @@ namespace legged_locomotion_mpc
               0.0, nullptr};
           }}();
 
-        SwingPhase::SwingProfile swingProfile = getDynamicSwingProfile(endEffectorIndex);
+        // Swing in progress keeps dynamic settings from its lift off
+        SwingPhase::SwingProfile swingProfile = liftOffSwingProfiles_[endEffectorIndex];
         applySwingMotionScaling(liftOff, touchDown, swingProfile);
 
         footPhases.emplace_back(new SwingPhase(liftOff, touchDown, 
@@ -658,6 +665,7 @@ namespace legged_locomotion_mpc
       const auto lastContactTerrain = terrainModel.getLocalTerrainAtPositionInWorldAlongGravity(currentFootPosition);
       TerrainPlane newPlane(currentFootPosition, lastContactTerrain.getOrientationToTerrain());
       lastContacts_[endEffectorIndex] = {expectedLiftOff, newPlane};
+      liftOffSwingProfiles_[endEffectorIndex] = getDynamicSwingProfile(endEffectorIndex);
     }
 
     SwingPhase::SwingProfile SwingTrajectoryPlanner::getDynamicSwingProfile(
