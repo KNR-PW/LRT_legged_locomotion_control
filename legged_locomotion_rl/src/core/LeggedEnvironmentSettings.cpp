@@ -100,6 +100,21 @@ namespace legged_locomotion_rl
     {
       throw std::invalid_argument("[LeggedEnvironmentSettings]: Swing ratio range has to be in [0, 1]!");
     }
+    checkRange(settings.minimumSwingHeight, settings.maximumSwingHeight, "swing height");
+    checkRange(settings.minimumSwingMidpointPhase, settings.maximumSwingMidpointPhase, "swing midpoint phase");
+    checkRange(settings.minimumTangentialProgress, settings.maximumTangentialProgress, "tangential progress");
+    checkRange(settings.minimumTangentialVelocityFactor, settings.maximumTangentialVelocityFactor,
+      "tangential velocity factor");
+    checkNotNegative(settings.minimumSwingHeight, "Minimum swing height");
+    if(!(settings.minimumSwingMidpointPhase > 0.0) || !(settings.maximumSwingMidpointPhase < 1.0))
+    {
+      throw std::invalid_argument("[LeggedEnvironmentSettings]: Swing midpoint phase range has to be in (0, 1)!");
+    }
+    if(settings.minimumTangentialProgress < 0.0 || settings.maximumTangentialProgress > 1.0)
+    {
+      throw std::invalid_argument("[LeggedEnvironmentSettings]: Tangential progress range has to be in [0, 1]!");
+    }
+    checkNotNegative(settings.minimumTangentialVelocityFactor, "Minimum tangential velocity factor");
     checkNotNegative(settings.maximumForce, "Maximum force");
     checkNotNegative(settings.maximumTorque, "Maximum torque");
     if(!isFinite(settings.phaseOffsetStep) || settings.phaseOffsetStep < 0.0 || settings.phaseOffsetStep > 0.5)
@@ -112,6 +127,8 @@ namespace legged_locomotion_rl
     checkPositive(settings.jointVelocityScale, "Joint velocity scale");
     checkPositive(settings.jointTorqueScale, "Joint torque scale");
     checkPositive(settings.maximumTimeToContactSwitch, "Maximum time to contact switch");
+    checkPositive(settings.terrainHeightResolution, "Terrain height resolution");
+    checkPositive(settings.maximumTerrainHeight, "Maximum terrain height");
 
     checkNotNegative(settings.linearVelocityWeight, "Linear velocity weight");
     checkNotNegative(settings.angularVelocityWeight, "Angular velocity weight");
@@ -202,6 +219,14 @@ namespace legged_locomotion_rl
     load("maximumSteppingFrequency", settings.maximumSteppingFrequency);
     load("minimumSwingRatio", settings.minimumSwingRatio);
     load("maximumSwingRatio", settings.maximumSwingRatio);
+    load("minimumSwingHeight", settings.minimumSwingHeight);
+    load("maximumSwingHeight", settings.maximumSwingHeight);
+    load("minimumSwingMidpointPhase", settings.minimumSwingMidpointPhase);
+    load("maximumSwingMidpointPhase", settings.maximumSwingMidpointPhase);
+    load("minimumTangentialProgress", settings.minimumTangentialProgress);
+    load("maximumTangentialProgress", settings.maximumTangentialProgress);
+    load("minimumTangentialVelocityFactor", settings.minimumTangentialVelocityFactor);
+    load("maximumTangentialVelocityFactor", settings.maximumTangentialVelocityFactor);
     load("maximumForce", settings.maximumForce);
     load("maximumTorque", settings.maximumTorque);
     load("phaseOffsetStep", settings.phaseOffsetStep);
@@ -211,6 +236,8 @@ namespace legged_locomotion_rl
     load("jointVelocityScale", settings.jointVelocityScale);
     load("jointTorqueScale", settings.jointTorqueScale);
     load("maximumTimeToContactSwitch", settings.maximumTimeToContactSwitch);
+    load("terrainHeightResolution", settings.terrainHeightResolution);
+    load("maximumTerrainHeight", settings.maximumTerrainHeight);
 
     load("linearVelocityWeight", settings.linearVelocityWeight);
     load("angularVelocityWeight", settings.angularVelocityWeight);

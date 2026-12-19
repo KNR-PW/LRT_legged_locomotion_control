@@ -44,8 +44,13 @@ namespace legged_locomotion_rl
     static constexpr size_t PHASE_OFFSETS_INDEX = SWING_RATIO_INDEX + 1;
     static constexpr size_t PHASE_OFFSETS_DIM = END_EFFECTOR_NUMBER - 1;
 
+    // Per end effector: swing height, phase of the swing midpoint, tangential progress and tangential velocity
+    // factor at the midpoint
+    static constexpr size_t SWING_PARAMETERS_INDEX = PHASE_OFFSETS_INDEX + PHASE_OFFSETS_DIM;
+    static constexpr size_t SWING_PARAMETER_DIM = 4;
+
     // Virtual external wrench: force, torque
-    static constexpr size_t WRENCH_INDEX = PHASE_OFFSETS_INDEX + PHASE_OFFSETS_DIM;
+    static constexpr size_t WRENCH_INDEX = SWING_PARAMETERS_INDEX + SWING_PARAMETER_DIM * END_EFFECTOR_NUMBER;
     static constexpr size_t WRENCH_DIM = 6;
 
     static constexpr size_t ACTION_DIM = WRENCH_INDEX + WRENCH_DIM;
@@ -64,7 +69,7 @@ namespace legged_locomotion_rl
     static constexpr size_t GRAVITY_INDEX = BASE_VELOCITY_INDEX + BASE_VELOCITY_DIM;
     static constexpr size_t GRAVITY_DIM = 3;
 
-    // Base height
+    // Base height above the ground
     static constexpr size_t BASE_HEIGHT_INDEX = GRAVITY_INDEX + GRAVITY_DIM;
     static constexpr size_t BASE_HEIGHT_DIM = 1;
 
@@ -77,8 +82,13 @@ namespace legged_locomotion_rl
     static constexpr size_t CONTACTS_INDEX = JOINT_TORQUES_INDEX + JOINT_NUMBER;
     static constexpr size_t CONTACT_DIM = 4;
 
+    // Terrain heights around the base relative to the ground under it: heading points from the rear to the front,
+    // for each of them lateral points from the right to the left
+    static constexpr size_t TERRAIN_HEIGHTS_INDEX = CONTACTS_INDEX + CONTACT_DIM * END_EFFECTOR_NUMBER;
+    static constexpr size_t TERRAIN_HEIGHTS_DIM = TERRAIN_HEADING_POINT_NUMBER * TERRAIN_LATERAL_POINT_NUMBER;
+
     // Previous action
-    static constexpr size_t PREVIOUS_ACTION_INDEX = CONTACTS_INDEX + CONTACT_DIM * END_EFFECTOR_NUMBER;
+    static constexpr size_t PREVIOUS_ACTION_INDEX = TERRAIN_HEIGHTS_INDEX + TERRAIN_HEIGHTS_DIM;
 
     static constexpr size_t OBSERVATION_DIM = PREVIOUS_ACTION_INDEX + ACTION_DIM;
   } // namespace Definitions

@@ -29,8 +29,26 @@
 
 #include <legged_locomotion_controller/LocomotionController.hpp>
 
+// Full type is needed only by implementations of the simulator (terrain_model/core/TerrainModel.hpp)
+namespace terrain_model
+{
+  class TerrainModel;
+} // namespace terrain_model
+
 namespace legged_locomotion_rl
 {
+  /** Place of the terrain where an episode starts, ground under the whole robot has to be flat and horizontal */
+  struct StartPlace
+  {
+    // Name in the simulator scene, e.g. kind and difficulty of the terrain
+    std::string name;
+
+    // Base position [m] and yaw [rad] in the world frame
+    ocs2::scalar_t x = 0.0;
+    ocs2::scalar_t y = 0.0;
+    ocs2::scalar_t yaw = 0.0;
+  };
+
   /**
    * Robot simulator used by the learning environment (e.g. MuJoCo). The state and the command use the joint and
    * end effector order of the LocomotionController (checked by the environment with the names).
@@ -49,6 +67,16 @@ namespace legged_locomotion_rl
 
       /** Names of end effectors (contact frames) in the order of the contact flags */
       virtual const std::vector<std::string>& getEndEffectorNames() const = 0;
+
+      /**
+       * Terrain of the simulator scene in the world frame, it does not change. The controller and the observations
+       * use it, so it has to be the same terrain that the robot walks on. The environment gives a clone to the
+       * controller in every episode (clones of SegmentedPlanesTerrainModel share its data).
+       */
+      virtual const terrain_model::TerrainModel& getTerrain() const = 0;
+
+      /** Places where episodes start (at least one), they do not change */
+      virtual const std::vector<StartPlace>& getStartPlaces() const = 0;
 
       /**
        * Puts the robot in the state: time, base pose and velocity (base frame), joint positions and velocities.

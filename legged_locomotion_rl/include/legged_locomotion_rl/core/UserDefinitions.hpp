@@ -23,8 +23,8 @@
 #include <cstddef>
 
 /**
- * Parameters of the policy set by the user (robot). Dimensions and layouts of actions and observations are
- * derived from them in Definitions.hpp. Robot is checked against them by the LeggedEnvironment.
+ * Parameters of the policy set by the user (robot, terrain points). Dimensions and layouts of actions and
+ * observations are derived from them in Definitions.hpp. Robot is checked against them by the LeggedEnvironment.
  */
 namespace legged_locomotion_rl
 {
@@ -35,6 +35,11 @@ namespace legged_locomotion_rl
 
     // Number of end effectors (contacts) of the robot (Meldog: 4 feet)
     static constexpr size_t END_EFFECTOR_NUMBER = 4;
+
+    // Number of terrain height points around the base: along its heading and lateral direction. Distance between
+    // points is terrainHeightResolution of the settings (11 x 11 points every 0.1 m: 1 m x 1 m)
+    static constexpr size_t TERRAIN_HEADING_POINT_NUMBER = 11;
+    static constexpr size_t TERRAIN_LATERAL_POINT_NUMBER = 11;
   } // namespace Definitions
 } // namespace legged_locomotion_rl
 

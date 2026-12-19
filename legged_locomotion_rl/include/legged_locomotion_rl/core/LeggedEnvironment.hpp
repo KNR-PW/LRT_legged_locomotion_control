@@ -37,9 +37,12 @@
 namespace legged_locomotion_rl
 {
   /**
-   * Learning environment of the adaptive gait subsystem: a learned policy sets the gait and the virtual external
-   * wrench of the MPC and WBC (LocomotionController) to follow a base velocity command. One environment step
-   * (decision of the policy) is several steps of the controller and the simulator.
+   * Learning environment of the adaptive gait subsystem: a learned policy sets the gait, the swing parameters and
+   * the virtual external wrench of the MPC and WBC (LocomotionController) to follow a base velocity command. One
+   * environment step (decision of the policy) is several steps of the controller and the simulator.
+   *
+   * Terrain and start places of episodes come from the simulator, the MPC and the observation use the same
+   * terrain. Base heights (initial, observed, minimum) are above the smoothed ground under the base.
    *
    * Joints and end effectors are in the order of the controller (robot model of the MPC: joints of the URDF,
    * end effectors of endEffectorThreeDofNames, then endEffectorSixDofNames), every element of the action and the
@@ -47,13 +50,17 @@ namespace legged_locomotion_rl
    *
    * Action (every value in [-1, 1], clipped, Definitions::ACTION_DIM):
    *  stepping frequency, swing ratio, phase offsets of end effectors 1, 2, ... relative to end effector 0,
-   *  virtual external wrench (force, torque) acting at the base frame origin in the base frame
+   *  per end effector: swing height, phase of the swing midpoint, tangential progress and tangential velocity
+   *  factor at the midpoint, then virtual external wrench (force, torque) acting at the base frame origin in the
+   *  base frame
    *
    * Observation (scaled by the settings, Definitions::OBSERVATION_DIM):
    *  commanded base linear velocity (3) and angular velocity (3) in the base frame, measured base linear velocity
    *  (3) and angular velocity (3) in the base frame, gravity unit vector in the base frame (3), base height (1),
    *  joint positions, velocities and torques, per end effector: planned contact flag, measured contact flag,
-   *  time to touchdown and time to lift off (clipped and divided by maximumTimeToContactSwitch), previous action
+   *  time to touchdown and time to lift off (clipped and divided by maximumTimeToContactSwitch), terrain heights
+   *  around the base relative to the ground under it (clipped and divided by maximumTerrainHeight), previous
+   *  action
    *
    * Reward (mean of the controller steps of a decision, then the terms of the decision):
    *  + linearVelocityWeight * exp(-|commanded - measured base linear velocity|^2)
@@ -89,8 +96,8 @@ namespace legged_locomotion_rl
         controllerSettings, std::unique_ptr<Simulator> simulator);
 
       /**
-       * New episode: robot is put in the initial state (with noise), controller is reset (MPC is created, slow)
-       * and stands for settleDuration, a new velocity command is sampled.
+       * New episode: robot is put in the initial state (with noise) in a random start place, controller is reset
+       * (MPC is created, slow) and stands for settleDuration, a new velocity command is sampled.
        * @param [in] uniform: random numbers, e.g. the midpoint of the range for a deterministic reset
        */
       void reset(const UniformDistribution& uniform);
@@ -129,6 +136,9 @@ namespace legged_locomotion_rl
        */
       const ObservationNames& getObservationNames() const { return observationNames_; }
 
+      /** Start place of the episode */
+      const StartPlace& getStartPlace() const { return simulator_->getStartPlaces()[startPlaceIndex_]; }
+
       /** Base velocity command of the episode: heading, lateral, yaw rate */
       const std::array<ocs2::scalar_t, 3>& getCommand() const { return command_; }
 
@@ -151,6 +161,9 @@ namespace legged_locomotion_rl
 
       void terminate(const std::string& reason);
 
+      // Height of the base above the ground under it
+      ocs2::scalar_t getBaseHeight() const;
+
       const Settings settings_;
       legged_locomotion_controller::LocomotionController controller_;
       std::unique_ptr<Simulator> simulator_;
@@ -160,6 +173,8 @@ namespace legged_locomotion_rl
 
       // Initial joint positions of the settings in the joint order of the controller
       ocs2::vector_t initialJointPositions_;
+
+      size_t startPlaceIndex_ = 0;
 
       ActionNames actionNames_;
       ObservationNames observationNames_;

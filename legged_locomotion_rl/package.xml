@@ -3,13 +3,14 @@
 <package format="3">
   <name>legged_locomotion_rl</name>
   <version>0.0.0</version>
-  <description>Learning environment (RLtools) of the adaptive gait subsystem: a policy sets the gait and the virtual external wrench of the MPC and WBC</description>
+  <description>Learning environment (RLtools) of the adaptive gait subsystem: a policy sets the gait, the swing parameters and the virtual external wrench of the MPC and WBC</description>
   <maintainer email="bartlomiejk@vp.pl">bartek</maintainer>
   <license>GPL-3.0-only</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
   <depend>ocs2_core</depend>
+  <depend>terrain_model</depend>
   <depend>legged_locomotion_controller</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>

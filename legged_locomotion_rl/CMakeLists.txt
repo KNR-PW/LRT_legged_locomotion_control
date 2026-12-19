@@ -15,6 +15,7 @@ find_package(Threads REQUIRED)
 
 set(THIS_PACKAGE_DEPENDS
   ocs2_core
+  terrain_model
   legged_locomotion_controller
 )
 
@@ -40,6 +41,7 @@ set(WBC_CONFIG_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../legged_whole_body_contr
 add_library(${PROJECT_NAME}
   src/core/LeggedEnvironment.cpp
   src/core/LeggedEnvironmentSettings.cpp
+  src/core/TerrainSampling.cpp
 )
 
 target_include_directories(${PROJECT_NAME}

@@ -24,6 +24,10 @@
 #include <cmath>
 #include <stdexcept>
 
+#include <terrain_model/core/TerrainModel.hpp>
+
+#include <legged_locomotion_rl/core/TerrainSampling.hpp>
+
 namespace legged_locomotion_rl
 {
   using namespace ocs2;
@@ -58,6 +62,14 @@ namespace legged_locomotion_rl
       for(size_t i = 0; i < Definitions::PHASE_OFFSETS_DIM; ++i)
       {
         names[Definitions::PHASE_OFFSETS_INDEX + i] = "phase_offset_" + endEffectorNames[i + 1];
+      }
+      for(size_t i = 0; i < Definitions::END_EFFECTOR_NUMBER; ++i)
+      {
+        const size_t index = Definitions::SWING_PARAMETERS_INDEX + Definitions::SWING_PARAMETER_DIM * i;
+        names[index] = "swing_height_" + endEffectorNames[i];
+        names[index + 1] = "swing_midpoint_phase_" + endEffectorNames[i];
+        names[index + 2] = "tangential_progress_" + endEffectorNames[i];
+        names[index + 3] = "tangential_velocity_factor_" + endEffectorNames[i];
       }
       for(size_t i = 0; i < 3; ++i)
       {
@@ -94,11 +106,26 @@ namespace legged_locomotion_rl
         names[index + 2] = "time_to_touchdown_" + endEffectorNames[i];
         names[index + 3] = "time_to_lift_off_" + endEffectorNames[i];
       }
+      for(size_t i = 0; i < Definitions::TERRAIN_HEADING_POINT_NUMBER; ++i)
+      {
+        for(size_t j = 0; j < Definitions::TERRAIN_LATERAL_POINT_NUMBER; ++j)
+        {
+          names[Definitions::TERRAIN_HEIGHTS_INDEX + i * Definitions::TERRAIN_LATERAL_POINT_NUMBER + j] =
+            "terrain_height_" + std::to_string(i) + "_" + std::to_string(j);
+        }
+      }
       for(size_t i = 0; i < Definitions::ACTION_DIM; ++i)
       {
         names[Definitions::PREVIOUS_ACTION_INDEX + i] = "previous_" + actionNames[i];
       }
       return names;
+    }
+
+    // Heading of the base x axis in the world frame
+    scalar_t getBaseYaw(const legged_locomotion_controller::quaternion_t& baseOrientation)
+    {
+      const vector3_t heading = baseOrientation.normalized() * vector3_t::UnitX();
+      return std::atan2(heading.y(), heading.x());
     }
 
     // Gravity unit vector in the base frame
@@ -137,6 +164,19 @@ namespace legged_locomotion_rl
     {
       throw std::invalid_argument("[LeggedEnvironment]: Joints or end effectors of the simulator and the "
         "controller differ (names or order)!");
+    }
+
+    const auto& startPlaces = simulator_->getStartPlaces();
+    if(startPlaces.empty())
+    {
+      throw std::invalid_argument("[LeggedEnvironment]: Simulator has no start places!");
+    }
+    for(const auto& place: startPlaces)
+    {
+      if(!std::isfinite(place.x) || !std::isfinite(place.y) || !std::isfinite(place.yaw))
+      {
+        throw std::invalid_argument("[LeggedEnvironment]: Start place " + place.name + " is not finite!");
+      }
     }
 
     // Initial joint positions by joint names: every joint of the controller, no other names
@@ -182,10 +222,19 @@ namespace legged_locomotion_rl
     jointTorques_.setZero();
     consecutiveMpcDivergences_ = 0;
 
-    // Robot stands on flat terrain with joint position noise, base at rest
+    // Every start place has the same probability
+    const size_t startPlaceNumber = simulator_->getStartPlaces().size();
+    startPlaceIndex_ = std::min(static_cast<size_t>(uniform(0.0, static_cast<scalar_t>(startPlaceNumber))),
+      startPlaceNumber - 1);
+    const StartPlace& startPlace = getStartPlace();
+    const auto& terrain = simulator_->getTerrain();
+
+    // Robot stands in the start place with joint position noise, base at rest
     Simulator::RobotState initialState;
     initialState.time = 0.0;
-    initialState.basePosition = vector3_t(0.0, 0.0, settings_.initialBaseHeight);
+    initialState.basePosition = vector3_t(startPlace.x, startPlace.y,
+      getGroundHeight(terrain, {startPlace.x, startPlace.y}) + settings_.initialBaseHeight);
+    initialState.baseOrientation = Eigen::AngleAxis<scalar_t>(startPlace.yaw, vector3_t::UnitZ());
     initialState.jointPositions = vector_t::Zero(Definitions::JOINT_NUMBER);
     initialState.jointVelocities = vector_t::Zero(Definitions::JOINT_NUMBER);
     for(size_t i = 0; i < Definitions::JOINT_NUMBER; ++i)
@@ -197,7 +246,7 @@ namespace legged_locomotion_rl
     simulator_->reset(initialState);
 
     // Errors here are errors of settings (files, CppAD libraries), not of the episode
-    controller_.reset(simulator_->getState());
+    controller_.reset(simulator_->getState(), std::unique_ptr<terrain_model::TerrainModel>(terrain.clone()));
 
     // Controller stands until contacts settle, robot can fall already here (episode ends at once)
     for(size_t k = 0; k < settleSteps_; ++k)
@@ -292,7 +341,7 @@ namespace legged_locomotion_rl
     for(size_t i = 0; i < 3; ++i) push(gravity(i));
 
     assert(index == Definitions::BASE_HEIGHT_INDEX);
-    push(state.basePosition.z());
+    push(getBaseHeight());
 
     assert(index == Definitions::JOINT_POSITIONS_INDEX);
 
@@ -317,6 +366,14 @@ namespace legged_locomotion_rl
       push(state.contactsValid ? (state.contacts[i] ? 1.0 : 0.0) : (plannedFlags[i] ? 1.0 : 0.0));
       push(std::min(timesToTouchdown[i], maximumTime) / maximumTime);
       push(std::min(timesToLiftOff[i], maximumTime) / maximumTime);
+    }
+
+    assert(index == Definitions::TERRAIN_HEIGHTS_INDEX);
+    const TerrainHeights terrainHeights = getTerrainHeightsAroundBase(simulator_->getTerrain(),
+      state.basePosition.head<2>(), getBaseYaw(state.baseOrientation), settings_.terrainHeightResolution);
+    for(const scalar_t height: terrainHeights)
+    {
+      push(std::clamp(height / settings_.maximumTerrainHeight, -1.0, 1.0));
     }
 
     assert(index == Definitions::PREVIOUS_ACTION_INDEX);
@@ -352,6 +409,21 @@ namespace legged_locomotion_rl
       gait.phaseOffsets[i] = offset;
     }
     controller_.setGait(gait);
+
+    LocomotionController::SwingParameters swing;
+    for(size_t i = 0; i < Definitions::END_EFFECTOR_NUMBER; ++i)
+    {
+      const size_t index = Definitions::SWING_PARAMETERS_INDEX + Definitions::SWING_PARAMETER_DIM * i;
+      swing.swingHeights.push_back(scale(action[index], settings_.minimumSwingHeight,
+        settings_.maximumSwingHeight));
+      swing.phases.push_back(scale(action[index + 1], settings_.minimumSwingMidpointPhase,
+        settings_.maximumSwingMidpointPhase));
+      swing.tangentialProgresses.push_back(scale(action[index + 2], settings_.minimumTangentialProgress,
+        settings_.maximumTangentialProgress));
+      swing.tangentialVelocityFactors.push_back(scale(action[index + 3],
+        settings_.minimumTangentialVelocityFactor, settings_.maximumTangentialVelocityFactor));
+    }
+    controller_.setSwingParameters(swing);
 
     // Virtual external wrench of the MPC and WBC model
     legged_locomotion_controller::vector6_t wrench;
@@ -437,7 +509,7 @@ namespace legged_locomotion_rl
       return true;
     }
 
-    if(state.basePosition.z() < settings_.minimumBaseHeight)
+    if(getBaseHeight() < settings_.minimumBaseHeight)
     {
       terminate("base below the minimum height");
       return true;
@@ -461,6 +533,15 @@ namespace legged_locomotion_rl
   {
     terminated_ = true;
     terminationReason_ = reason;
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  scalar_t LeggedEnvironment::getBaseHeight() const
+  {
+    const vector3_t& position = simulator_->getState().basePosition;
+    return position.z() - getGroundHeight(simulator_->getTerrain(), position.head<2>());
   }
 
 } // namespace legged_locomotion_rl

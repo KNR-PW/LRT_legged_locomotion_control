@@ -38,8 +38,8 @@ namespace legged_locomotion_rl
     // controller (WBC) steps
     ocs2::scalar_t settleDuration = 0.5;
 
-    // Initial state: base height [m] and joint positions by joint names of the robot model [rad] (every joint
-    // of the controller, checked by the LeggedEnvironment), joint positions get uniform noise in
+    // Initial state: base height above the ground [m] and joint positions by joint names of the robot model [rad]
+    // (every joint of the controller, checked by the LeggedEnvironment), joint positions get uniform noise in
     // [-initialJointPositionNoise, initialJointPositionNoise]
     ocs2::scalar_t initialBaseHeight = 0.4;
     std::map<std::string, ocs2::scalar_t> initialJointPositions;
@@ -53,11 +53,25 @@ namespace legged_locomotion_rl
     ocs2::scalar_t minimumYawRate = 0.0;
     ocs2::scalar_t maximumYawRate = 0.0;
 
-    // Action ranges: stepping frequency [Hz], swing ratio, wrench (absolute value) [N], [Nm]
+    // Action ranges of the gait: stepping frequency [Hz], swing ratio
     ocs2::scalar_t minimumSteppingFrequency = 0.0;
     ocs2::scalar_t maximumSteppingFrequency = 0.0;
     ocs2::scalar_t minimumSwingRatio = 0.0;
     ocs2::scalar_t maximumSwingRatio = 0.0;
+
+    // Action ranges of swing parameters, the same for every end effector: swing height [m], phase of the swing
+    // midpoint in (0, 1), tangential progress at the midpoint in [0, 1], tangential velocity at the midpoint as
+    // a factor of the average one
+    ocs2::scalar_t minimumSwingHeight = 0.0;
+    ocs2::scalar_t maximumSwingHeight = 0.0;
+    ocs2::scalar_t minimumSwingMidpointPhase = 0.0;
+    ocs2::scalar_t maximumSwingMidpointPhase = 0.0;
+    ocs2::scalar_t minimumTangentialProgress = 0.0;
+    ocs2::scalar_t maximumTangentialProgress = 0.0;
+    ocs2::scalar_t minimumTangentialVelocityFactor = 0.0;
+    ocs2::scalar_t maximumTangentialVelocityFactor = 0.0;
+
+    // Action ranges of the virtual external wrench (absolute value) [N], [Nm]
     ocs2::scalar_t maximumForce = 0.0;
     ocs2::scalar_t maximumTorque = 0.0;
 
@@ -72,6 +86,11 @@ namespace legged_locomotion_rl
     ocs2::scalar_t jointTorqueScale = 1.0;
     ocs2::scalar_t maximumTimeToContactSwitch = 1.0;
 
+    // Terrain heights around the base: distance between points [m], heights relative to the ground under the base
+    // are clipped to [-maximumTerrainHeight, maximumTerrainHeight] [m] and divided by it
+    ocs2::scalar_t terrainHeightResolution = 0.1;
+    ocs2::scalar_t maximumTerrainHeight = 0.5;
+
     // Reward weights, not negative
     ocs2::scalar_t linearVelocityWeight = 0.0;
     ocs2::scalar_t angularVelocityWeight = 0.0;
@@ -84,8 +103,8 @@ namespace legged_locomotion_rl
     // controller step), not negative
     ocs2::scalar_t mpcDivergencePenalty = 0.0;
 
-    // Termination: base below the height [m], base tilted more than the angle [rad], WBC problems not solved
-    // in a row, diverged MPC solutions in a row, controller error
+    // Termination: base below the height above the ground [m], base tilted more than the angle [rad], WBC problems
+    // not solved in a row, diverged MPC solutions in a row, controller error
     ocs2::scalar_t minimumBaseHeight = 0.0;
     ocs2::scalar_t maximumTilt = 0.0;
     size_t maximumConsecutiveWbcFailures = 1;

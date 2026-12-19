@@ -10,10 +10,14 @@
 #include <utility>
 #include <vector>
 
+#include <terrain_model/core/TerrainPlane.hpp>
+#include <terrain_model/planar_model/PlanarTerrainModel.hpp>
+
 #include <legged_locomotion_rl/core/Definitions.hpp>
 #include <legged_locomotion_rl/core/LeggedEnvironment.hpp>
 #include <legged_locomotion_rl/core/LeggedEnvironmentSettings.hpp>
 #include <legged_locomotion_rl/core/Simulator.hpp>
+#include <legged_locomotion_rl/core/TerrainSampling.hpp>
 
 using namespace ocs2;
 using namespace legged_locomotion_rl;
@@ -32,16 +36,30 @@ namespace
     return settings;
   }
 
+  // Height of the flat terrain of the simulator
+  constexpr scalar_t terrainHeight = 0.5;
+
+  terrain_model::PlanarTerrainModel createFlatTerrain(scalar_t height)
+  {
+    return terrain_model::PlanarTerrainModel(terrain_model::TerrainPlane(
+      terrain_model::vector3_t(0.0, 0.0, height), terrain_model::matrix3_t::Identity()));
+  }
+
   // Robot does not move (no physics): state of the reset with all feet in contact, time grows
   class StandingSimulator: public Simulator
   {
     public:
       StandingSimulator(std::vector<std::string> jointNames, std::vector<std::string> endEffectorNames):
-        jointNames_(std::move(jointNames)), endEffectorNames_(std::move(endEffectorNames)) {}
+        jointNames_(std::move(jointNames)), endEffectorNames_(std::move(endEffectorNames)),
+        terrain_(createFlatTerrain(terrainHeight)) {}
 
       const std::vector<std::string>& getJointNames() const override { return jointNames_; }
 
       const std::vector<std::string>& getEndEffectorNames() const override { return endEffectorNames_; }
+
+      const terrain_model::TerrainModel& getTerrain() const override { return terrain_; }
+
+      const std::vector<StartPlace>& getStartPlaces() const override { return startPlaces; }
 
       void reset(const RobotState& state) override
       {
@@ -51,7 +69,7 @@ namespace
         state_.contactsValid = true;
       }
 
-      void step(const JointCommand& command, scalar_t duration) override
+      void step(const JointCommand& /* command */, scalar_t duration) override
       {
         state_.time += duration;
         ++steps;
@@ -61,9 +79,13 @@ namespace
 
       size_t steps = 0;
 
+      std::vector<StartPlace> startPlaces = {{"first", 0.0, 0.0, 0.0}, {"second", 2.0, -1.0, 0.5},
+        {"third", -3.0, 0.0, 0.0}};
+
     private:
       std::vector<std::string> jointNames_;
       std::vector<std::string> endEffectorNames_;
+      terrain_model::PlanarTerrainModel terrain_;
       RobotState state_;
   };
 
@@ -119,6 +141,14 @@ TEST(LeggedEnvironmentSettingsTest, loader)
   EXPECT_THROW(loadLeggedEnvironmentSettings(writeSettingsFile(wrongRange), "legged_environment_settings", false),
     std::invalid_argument);
 
+  auto wrongSwingPhase = settings;
+  wrongSwingPhase.maximumSwingMidpointPhase = 1.0;
+  EXPECT_THROW(checkLeggedEnvironmentSettings(wrongSwingPhase), std::invalid_argument);
+
+  auto wrongResolution = settings;
+  wrongResolution.terrainHeightResolution = 0.0;
+  EXPECT_THROW(checkLeggedEnvironmentSettings(wrongResolution), std::invalid_argument);
+
   auto noDivergences = settings;
   noDivergences.maximumConsecutiveMpcDivergences = 0;
   EXPECT_THROW(checkLeggedEnvironmentSettings(noDivergences), std::invalid_argument);
@@ -126,6 +156,38 @@ TEST(LeggedEnvironmentSettingsTest, loader)
   auto negativePenalty = settings;
   negativePenalty.mpcDivergencePenalty = -1.0;
   EXPECT_THROW(checkLeggedEnvironmentSettings(negativePenalty), std::invalid_argument);
+}
+
+TEST(TerrainSamplingTest, heightsAroundBase)
+{
+  // Slope: height grows 0.2 m per 1 m of the world x axis
+  const scalar_t slope = 0.2;
+  const terrain_model::vector3_t normal = terrain_model::vector3_t(-slope, 0.0, 1.0).normalized();
+  const terrain_model::PlanarTerrainModel terrain(terrain_model::TerrainPlane(
+    terrain_model::vector3_t(0.0, 0.0, terrainHeight),
+    terrain_model::TerrainPlane::getOrientationWorldToTerrainFromSurfaceNormalInWorld(normal)));
+
+  const terrain_model::vector2_t basePosition(5.0, -2.0);
+  EXPECT_NEAR(getGroundHeight(terrain, basePosition), terrainHeight + 5.0 * slope, 1e-9);
+  EXPECT_NEAR(getTerrainHeight(terrain, basePosition), terrainHeight + 5.0 * slope, 1e-9);
+
+  const size_t headingPoints = Definitions::TERRAIN_HEADING_POINT_NUMBER;
+  const size_t lateralPoints = Definitions::TERRAIN_LATERAL_POINT_NUMBER;
+  const scalar_t resolution = 0.1;
+  const scalar_t frontOffset = 0.5 * static_cast<scalar_t>(headingPoints - 1) * resolution;
+  const scalar_t leftOffset = 0.5 * static_cast<scalar_t>(lateralPoints - 1) * resolution;
+
+  // Robot goes up the slope: higher in the front, level sideways
+  auto heights = getTerrainHeightsAroundBase(terrain, basePosition, 0.0, resolution);
+  EXPECT_NEAR(heights.front(), -slope * frontOffset, 1e-9);
+  EXPECT_NEAR(heights[lateralPoints - 1], -slope * frontOffset, 1e-9);
+  EXPECT_NEAR(heights.back(), slope * frontOffset, 1e-9);
+
+  // Robot along the world y axis: its right side is higher
+  heights = getTerrainHeightsAroundBase(terrain, basePosition, M_PI_2, resolution);
+  EXPECT_NEAR(heights.front(), slope * leftOffset, 1e-9);
+  EXPECT_NEAR(heights[lateralPoints - 1], -slope * leftOffset, 1e-9);
+  EXPECT_NEAR(heights.back(), -slope * leftOffset, 1e-9);
 }
 
 TEST(LeggedEnvironmentTest, robotAndSimulatorChecks)
@@ -140,6 +202,12 @@ TEST(LeggedEnvironmentTest, robotAndSimulatorChecks)
     std::make_unique<StandingSimulator>(jointNames, controller.getEndEffectorNames())), std::invalid_argument);
 
   EXPECT_THROW(LeggedEnvironment(settings, createControllerSettings(), nullptr), std::invalid_argument);
+
+  // Simulator without start places
+  auto noStartPlaces = createSimulator(controller);
+  noStartPlaces->startPlaces.clear();
+  EXPECT_THROW(LeggedEnvironment(settings, createControllerSettings(), std::move(noStartPlaces)),
+    std::invalid_argument);
 
   // Initial position of a joint is missing or of an unknown joint
   auto missingJoint = settings;
@@ -173,6 +241,15 @@ TEST(LeggedEnvironmentTest, episode)
   EXPECT_EQ(simulator.steps, 50u);
   EXPECT_NEAR(environment.getCommand()[0], 0.15, 1e-12);
 
+  // Start place in the middle of the list, base above the terrain
+  EXPECT_EQ(environment.getStartPlace().name, "second");
+  const auto& initialState = simulator.getState();
+  EXPECT_NEAR(initialState.basePosition.x(), 2.0, 1e-12);
+  EXPECT_NEAR(initialState.basePosition.y(), -1.0, 1e-12);
+  EXPECT_NEAR(initialState.basePosition.z(), terrainHeight + settings.initialBaseHeight, 1e-9);
+  EXPECT_NEAR(initialState.baseOrientation.angularDistance(Eigen::Quaternion<scalar_t>(
+    Eigen::AngleAxis<scalar_t>(0.5, Eigen::Matrix<scalar_t, 3, 1>::UnitZ()))), 0.0, 1e-9);
+
   // Trot with a small upward force
   LeggedEnvironment::Action action;
   action.fill(0.0);
@@ -181,6 +258,7 @@ TEST(LeggedEnvironmentTest, episode)
   action[Definitions::PHASE_OFFSETS_INDEX] = -1.0;        // -0.5: trot
   action[Definitions::PHASE_OFFSETS_INDEX + 1] = -1.0;
   action[Definitions::PHASE_OFFSETS_INDEX + 2] = 0.0;
+  action[Definitions::SWING_PARAMETERS_INDEX] = 0.5;      // swing height 0.12 m of the first end effector
   action[Definitions::WRENCH_INDEX + 2] = 0.1;            // 6 N up
 
   simulator.steps = 0;
@@ -216,6 +294,13 @@ TEST(LeggedEnvironmentTest, episode)
   }
   EXPECT_DOUBLE_EQ(observation[Definitions::PREVIOUS_ACTION_INDEX + Definitions::STEPPING_FREQUENCY_INDEX], -0.2);
 
+  // Base height is above the terrain, terrain around the robot is flat
+  EXPECT_NEAR(observation[Definitions::BASE_HEIGHT_INDEX], settings.initialBaseHeight, 1e-9);
+  for(size_t i = 0; i < Definitions::TERRAIN_HEIGHTS_DIM; ++i)
+  {
+    EXPECT_NEAR(observation[Definitions::TERRAIN_HEIGHTS_INDEX + i], 0.0, 1e-9);
+  }
+
   // Initial joint positions by names
   const auto& jointNames = environment.getController().getJointNames();
   for(size_t i = 0; i < Definitions::JOINT_NUMBER; ++i)
@@ -229,6 +314,8 @@ TEST(LeggedEnvironmentTest, episode)
   const auto& actionNames = environment.getActionNames();
   const auto& observationNames = environment.getObservationNames();
   EXPECT_EQ(actionNames[Definitions::PHASE_OFFSETS_INDEX], "phase_offset_" + endEffectorNames[1]);
+  EXPECT_EQ(actionNames[Definitions::SWING_PARAMETERS_INDEX], "swing_height_" + endEffectorNames[0]);
+  EXPECT_EQ(observationNames[Definitions::TERRAIN_HEIGHTS_INDEX], "terrain_height_0_0");
   EXPECT_EQ(observationNames[Definitions::JOINT_TORQUES_INDEX], "joint_torque_" + jointNames[0]);
   EXPECT_EQ(observationNames[Definitions::CONTACTS_INDEX + 2], "time_to_touchdown_" + endEffectorNames[0]);
   EXPECT_EQ(observationNames[Definitions::PREVIOUS_ACTION_INDEX + Definitions::WRENCH_INDEX],
