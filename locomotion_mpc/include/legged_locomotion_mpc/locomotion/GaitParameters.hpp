@@ -51,6 +51,11 @@ namespace legged_locomotion_mpc
       // New base phase after start, stop or gait type change is at least this time [s] after
       // contact state change of the new gait (no too short modes)
       const ocs2::scalar_t REPHASING_MARGIN_TIME = 2 * MIN_TIME_BETWEEN_CHANGES;
+
+      // Rate of phase offset changes is at most this part of stepping frequency: during the change
+      // phase of an end effector moves at least this much slower or faster than the base phase, so it
+      // always moves forward and its swing and stance durations change at most this much
+      const ocs2::scalar_t MAX_PHASE_OFFSET_RATE_TO_STEPPING_FREQUENCY = 0.5;
     }
 
     enum class GaitFlags
@@ -76,6 +81,12 @@ namespace legged_locomotion_mpc
 
       // Maximum rate of swing ratio changes [1/s], 0.0: no limit
       ocs2::scalar_t maximumSwingRatioRate = 0.0;
+
+      // Maximum rate of phase offset changes [cycles/s], 0.0: no limit (new phase offsets are applied at once
+      // with a new phase). With a limit every offset moves linearly in time along the shorter way around
+      // the cycle, the whole change is in the mode schedule (at most
+      // MAX_PHASE_OFFSET_RATE_TO_STEPPING_FREQUENCY of stepping frequency)
+      ocs2::scalar_t maximumPhaseOffsetRate = 0.0;
     };
 
     struct GaitDynamicParameters

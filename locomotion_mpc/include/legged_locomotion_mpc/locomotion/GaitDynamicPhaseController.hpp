@@ -48,6 +48,21 @@ namespace legged_locomotion_mpc
         const GaitDynamicParameters& getDynamicParametersAtTime(ocs2::scalar_t time) const;
 
         /**
+         * Phase offsets at query time (they change linearly in time during a phase offsets transition,
+         * see update() with phase offset rate)
+         */
+        std::vector<ocs2::scalar_t> getPhaseOffsetsAtTime(ocs2::scalar_t time) const;
+
+        /**
+         * Time when phase offsets of the last segment reach their target (start time of the last segment
+         * when there is no transition)
+         */
+        ocs2::scalar_t getPhaseOffsetsTransitionEndTime() const;
+
+        /** Rate of phase offsets change in the last segment [cycles/s] */
+        ocs2::scalar_t getLastPhaseOffsetRate() const;
+
+        /**
          * Get base phase (phase of the first end effector) just after query time. It differs from
          * getPhasesAtTime() only at the start of segment with new phase (see update() with phase)
          */
@@ -59,20 +74,33 @@ namespace legged_locomotion_mpc
         void remove(ocs2::scalar_t time);
 
         /**
-         * Add new frequency and offsets, starting from query time
+         * Add new frequency and offsets, starting from query time (new offsets are used at once)
          */
         void update(ocs2::scalar_t newTime, const GaitDynamicParameters& newDynamicParams);
-        void update(ocs2::scalar_t newTime, GaitDynamicParameters&& newDynamicParams);
+
+        /**
+         * Add new frequency and offsets, starting from query time. Offsets move from their values at
+         * query time to the new ones linearly in time with the given rate [cycles/s] (along the shorter
+         * way around the cycle), so phases of end effectors are continuous. Rate 0.0: as update().
+         */
+        void updateWithPhaseOffsetRate(ocs2::scalar_t newTime, const GaitDynamicParameters& newDynamicParams,
+          ocs2::scalar_t phaseOffsetRate);
 
         /**
          * Add new frequency and offsets, starting from query time with given base phase (phase jump).
          * At query time phases are still from the previous segment (same as mode at event time
-         * in ModeSchedule), new phase is used after it.
+         * in ModeSchedule), new phase and offsets are used after it.
          */
         void update(ocs2::scalar_t newTime, const GaitDynamicParameters& newDynamicParams,
           ocs2::scalar_t newBasePhase);
         
       private:
+
+        /** Phase offsets of segment with given index at query time */
+        std::vector<ocs2::scalar_t> getPhaseOffsetsInSegment(size_t index, ocs2::scalar_t time) const;
+
+        /** Index of segment used at query time (same rules as in getPhasesAtTime()) */
+        size_t getSegmentIndex(ocs2::scalar_t time) const;
 
         GaitStaticParameters staticParams_;
 
@@ -83,7 +111,9 @@ namespace legged_locomotion_mpc
          *          ------ | ------ | ------ | ...  ------ | ------ | ------
          *  time:         t[0]     t[1]     t[2]       t[n-1]     t[n]
          *  frequency:        f[0]     f[1]     f[2] ...    f[n-1]     f[n]
-         *  offsets:        o[0]][:]  o[1]][:] o[2]][:]   o[n-1]][:]  o[n]][:]
+         *  offsets:        o[0]][:]  o[1]][:] o[2]][:]   o[n-1]][:]  o[n]][:]   (target offsets)
+         *  start offsets:  b[0]][:]  b[1]][:] b[2]][:]   b[n-1]][:]  b[n]][:]
+         *  offset rate:      r[0]     r[1]     r[2]        r[n-1]     r[n]
          *  swing ratio:      s[0]     s[1]     s[2]        s[n-1]     s[n]
          *  cached phase: p[0]     p[1]     p[2]       p[n-1]     p[n]
          *
@@ -96,6 +126,13 @@ namespace legged_locomotion_mpc
          * Cached phase values, starting from value at time t[0]
          */
         std::vector<ocs2::scalar_t> cachedPhase_;
+
+        /**
+         * Phase offsets at segment start and rate of their change towards the target offsets [cycles/s],
+         * rate 0.0: target offsets in the whole segment
+         */
+        std::vector<std::vector<ocs2::scalar_t>> startPhaseOffsets_;
+        std::vector<ocs2::scalar_t> phaseOffsetRates_;
     };
   } // namespace locomotion
 } // namespace legged_locomotion_mpc

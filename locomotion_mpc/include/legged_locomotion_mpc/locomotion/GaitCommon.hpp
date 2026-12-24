@@ -84,6 +84,18 @@ namespace legged_locomotion_mpc
     };
 
     /**
+     * Difference from one phase to another along the shorter way around the cycle
+     * @param [in] from: Start phase
+     * @param [in] to: End phase
+     * @return  Difference in (-0.5, 0.5]
+     */
+    inline double getShortestPhaseDifference(double from, double to)
+    {
+      const double difference = normalizePhase(to - from);
+      return difference > 0.5 ? difference - 1.0 : difference;
+    };
+
+    /**
      * Get time to new end effector mode (STANCE -> SWING or SWING -> STANCE) 
      * based on end effector phase value
      * @param [in] currentPhaseState: Current normalized phase value

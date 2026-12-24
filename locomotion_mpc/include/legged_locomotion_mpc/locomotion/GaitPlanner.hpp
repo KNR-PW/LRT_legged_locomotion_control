@@ -59,9 +59,10 @@ namespace legged_locomotion_mpc
          * Moves applied dynamic parameters towards the target, has to be called with increasing time
          * (e.g. in every MPC iteration).
          *
-         * Start (stepping frequency from minimum), stop (to minimum) and gait type change (phase offsets)
-         * are applied at once with new base phase (re-phasing), chosen so that contact states of
-         * end effectors at time are kept (if possible, otherwise as few of them as possible are changed).
+         * Start (stepping frequency from minimum), stop (to minimum) and gait type change (phase offsets,
+         * when maximum phase offset rate is 0.0) are applied at once with new base phase (re-phasing),
+         * chosen so that contact states of end effectors at time are kept (if possible, otherwise as few
+         * of them as possible are changed).
          * E.g. walking from standing starts with end effectors in contact. Stop keeps as many
          * end effectors in contact as possible. Standing robot does not lift end effectors, change that
          * would lift them waits for start.
@@ -70,6 +71,8 @@ namespace legged_locomotion_mpc
          * of static parameters. Swing ratio is changed only so far, that no end effector changes its
          * contact state at time (end effector that touched down would lift off again, swinging end
          * effector would touch down in the air). The rest of the change is done in next steps.
+         * New phase offsets with maximum phase offset rate are not stepped: they change linearly in time
+         * from time (phases of end effectors are continuous) and the whole change is in the mode schedule.
          * @param [in] time: time of the change
          */
         void stepDynamicParameters(ocs2::scalar_t time);
@@ -89,7 +92,10 @@ namespace legged_locomotion_mpc
 
         const GaitStaticParameters& getStaticParameters();
 
-        /** Applied dynamic parameters (latest ones used in the mode schedule) */
+        /**
+         * Applied dynamic parameters (latest ones used in the mode schedule), during phase offsets change
+         * phase offsets are the ones at its end
+         */
         const GaitDynamicParameters& getDynamicParameters();
 
         /** Target dynamic parameters (latest from updateDynamicParameters()) */
@@ -105,10 +111,23 @@ namespace legged_locomotion_mpc
          * @param [in] time: time of the change
          * @param [in] clampedParams: new dynamic parameters
          * @param [in] newBasePhase: base phase after time (re-phasing), phase is continuous when not set
+         * @param [in] phaseOffsetRate: rate of phase offsets change from their values at time to the new ones,
+         * 0.0: new offsets at once (only without new base phase)
          */
         void applyDynamicParameters(ocs2::scalar_t time,
           const GaitDynamicParameters& clampedParams,
-          std::optional<ocs2::scalar_t> newBasePhase = std::nullopt);
+          std::optional<ocs2::scalar_t> newBasePhase = std::nullopt,
+          ocs2::scalar_t phaseOffsetRate = 0.0);
+
+        /** Rate of phase offsets change for stepping frequency, 0.0: no limit */
+        ocs2::scalar_t getPhaseOffsetRate(ocs2::scalar_t steppingFrequency) const;
+
+        /**
+         * Appends modes from start time (end of the mode schedule) to end time during phase offsets change:
+         * contact changes from phases of end effectors (changes closer than MIN_TIME_BETWEEN_CHANGES are one
+         * change, as in getDynamicModeSequenceTemplate())
+         */
+        void appendPhaseOffsetsTransitionModes(ocs2::scalar_t startTime, ocs2::scalar_t endTime);
 
         /** Criterion of new base phase for start, stop and gait type change */
         enum class RephasingMode
@@ -136,8 +155,7 @@ namespace legged_locomotion_mpc
          * effector changes its contact state at time (contact: phase >= swing ratio).
          */
         ocs2::scalar_t getContactPreservingSwingRatio(ocs2::scalar_t time,
-          ocs2::scalar_t currentSwingRatio, ocs2::scalar_t newSwingRatio,
-          const std::vector<ocs2::scalar_t>& phaseOffsets) const;
+          ocs2::scalar_t currentSwingRatio, ocs2::scalar_t newSwingRatio) const;
 
         const GaitStaticParameters staticParams_;
 

@@ -77,6 +77,15 @@ namespace legged_locomotion_mpc
           + std::to_string(minimumRate) + "!");
       }
 
+      loadData::loadPtreeValue(pt, settings.maximumPhaseOffsetRate,
+        fieldName + ".maximumPhaseOffsetRate", verbose);
+      // Phase offsets change linearly in time (not step by step), any positive rate is valid
+      if(!std::isfinite(settings.maximumPhaseOffsetRate) || settings.maximumPhaseOffsetRate < 0.0)
+      {
+        throw std::invalid_argument("[GaitStaticParameters]: Maximum phase offset rate has to be 0.0 (no limit) "
+          "or positive!");
+      }
+
       if(verbose) 
       {
         std::cerr << " #### =============================================================================" <<

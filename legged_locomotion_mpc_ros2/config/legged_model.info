@@ -206,12 +206,19 @@ gait_static_settings
 
   ; Maximum rate of stepping frequency changes [Hz/s] (0.0: no limit). Start, stop and gait type change
   ; (phase offsets) are not limited: they are applied at once with new phase, that keeps contacts of end effectors
-  ; (if possible). Standing robot does not lift end effectors, such change waits for start
+  ; (if possible), when maximum phase offset rate is 0.0. Standing robot does not lift end effectors,
+  ; such change waits for start
   maximumSteppingFrequencyRate 2.0
 
   ; Maximum rate of swing ratio changes [1/s] (0.0: no limit). Swing ratio is also changed only so far,
   ; that no end effector changes its contact state at once. Without limit decrease can shorten current swings a lot
   maximumSwingRatioRate        0.5
+
+  ; Maximum rate of phase offset changes [cycles/s] (0.0: no limit, new phase offsets are applied at once
+  ; with new phase). With a limit every offset moves linearly in time along the shorter way around the cycle
+  ; (phases of end effectors are continuous) and the whole change is in the mode schedule. Rate is at most
+  ; half of the stepping frequency (swing and stance durations change at most 2 times during the change)
+  maximumPhaseOffsetRate       0.0
 }
 
 gait_dynamic_settings

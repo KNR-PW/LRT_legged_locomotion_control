@@ -1,6 +1,7 @@
 #include <legged_locomotion_mpc/locomotion/GaitPlanner.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <iostream>
@@ -88,20 +89,6 @@ namespace legged_locomotion_mpc
         }
       }
 
-      const scalar_t tilingTime = eventTimes.empty() ? startTime : eventTimes.back();
-
-      // Phase after tiling time, it differs at the start of the phase after re-phasing
-      const scalar_t startPhase = phaseController_.getBasePhaseAfterTime(tilingTime);
-
-      ModeSequenceTemplate modeSequenceTemplate = getDynamicModeSequenceTemplate(
-        startPhase, finalTime - tilingTime, staticParams_, dynamicParams_);
-
-      const auto& templateTimes = modeSequenceTemplate.switchingTimes;
-      const auto& templateModeSequence = modeSequenceTemplate.modeSequence;
-      const size_t numTemplateSubsystems = modeSequenceTemplate.modeSequence.size();
-
-      assert(numTemplateSubsystems != 0);
-
       const contact_flags_t currentFlags = getContactFlagsAtTime(startTime);
       if(eventTimes.empty())
       {
@@ -109,23 +96,48 @@ namespace legged_locomotion_mpc
         modeSequence.push_back(contactFlags2ModeNumber(currentFlags));
       }
 
-      // concatenate from index
-      while (eventTimes.back() < finalTime) 
+      // Phase offsets change: modes from phases of end effectors until its end, gait is periodic after it
+      const scalar_t transitionEndTime = phaseController_.getPhaseOffsetsTransitionEndTime();
+      if(transitionEndTime > eventTimes.back())
       {
-        for (size_t i = 0; i < templateModeSequence.size(); i++) 
+        appendPhaseOffsetsTransitionModes(eventTimes.back(), std::min(transitionEndTime, finalTime));
+      }
+
+      // Periodic gait after the phase offsets change (if it ends before final time)
+      if(eventTimes.back() < finalTime)
+      {
+        const scalar_t tilingTime = eventTimes.back();
+
+        // Phase after tiling time, it differs at the start of the phase after re-phasing
+        const scalar_t startPhase = phaseController_.getBasePhaseAfterTime(tilingTime);
+
+        ModeSequenceTemplate modeSequenceTemplate = getDynamicModeSequenceTemplate(
+          startPhase, finalTime - tilingTime, staticParams_, dynamicParams_);
+
+        const auto& templateTimes = modeSequenceTemplate.switchingTimes;
+        const auto& templateModeSequence = modeSequenceTemplate.modeSequence;
+        const size_t numTemplateSubsystems = modeSequenceTemplate.modeSequence.size();
+
+        assert(numTemplateSubsystems != 0);
+
+        // concatenate from index
+        while (eventTimes.back() < finalTime) 
         {
-          scalar_t deltaTime = templateTimes[i + 1] - templateTimes[i];
-          if(templateModeSequence[i] == modeSequence.back())
+          for (size_t i = 0; i < templateModeSequence.size(); i++) 
           {
-            eventTimes.back() += deltaTime;
-          }
-          else
-          {
-            modeSequence.push_back(templateModeSequence[i]);
-            eventTimes.push_back(eventTimes.back() + deltaTime);
-          }
-        } // end of i loop
-      } // end of while loop
+            scalar_t deltaTime = templateTimes[i + 1] - templateTimes[i];
+            if(templateModeSequence[i] == modeSequence.back())
+            {
+              eventTimes.back() += deltaTime;
+            }
+            else
+            {
+              modeSequence.push_back(templateModeSequence[i]);
+              eventTimes.push_back(eventTimes.back() + deltaTime);
+            }
+          } // end of i loop
+        } // end of while loop
+      }
 
       const size_t standingMode = ((0x01 << (staticParams_.endEffectorNumber)) - 1);
       modeSequence.push_back(standingMode);
@@ -182,8 +194,10 @@ namespace legged_locomotion_mpc
       }
       const bool gaitTypeChange = phaseOffsetsDifference >= Definitions::GAIT_PARAMETERS_EPS;
 
-      // Start, stop and gait type change can not be done step by step, new gait starts with new phase
-      if(standing || targetStanding || gaitTypeChange)
+      // Start, stop and gait type change without rate limit can not be done step by step,
+      // new gait starts with new phase
+      const bool phaseOffsetsLimited = staticParams_.maximumPhaseOffsetRate > 0.0;
+      if(standing || targetStanding || (gaitTypeChange && !phaseOffsetsLimited))
       {
         RephasingMode mode = RephasingMode::WALKING;
         if(targetStanding)
@@ -213,7 +227,9 @@ namespace legged_locomotion_mpc
         return current + std::copysign(maximumStep, target - current);
       };
 
-      // Walking with the same phase offsets (otherwise target was applied at once)
+      // Walking, phase offsets were the same or are rate limited (otherwise target was applied at once).
+      // Rate limited phase offsets are not stepped, they change linearly in time from their values at time
+      // (also when only stepping frequency or swing ratio changes during their change)
       GaitDynamicParameters newParams = targetDynamicParams_;
 
       newParams.steppingFrequency = stepTowards(dynamicParams_.steppingFrequency,
@@ -221,13 +237,12 @@ namespace legged_locomotion_mpc
 
       const scalar_t swingRatio = stepTowards(dynamicParams_.swingRatio, targetDynamicParams_.swingRatio,
         staticParams_.maximumSwingRatioRate, stepDuration);
-      newParams.swingRatio = getContactPreservingSwingRatio(time, dynamicParams_.swingRatio,
-        swingRatio, newParams.phaseOffsets);
+      newParams.swingRatio = getContactPreservingSwingRatio(time, dynamicParams_.swingRatio, swingRatio);
 
       // No change (swing ratio is blocked by contacts or step is too small), step grows until next call
       if(newParams == dynamicParams_) return;
 
-      applyDynamicParameters(time, newParams);
+      applyDynamicParameters(time, newParams, std::nullopt, getPhaseOffsetRate(newParams.steppingFrequency));
       lastStepTime_ = time;
     }
 
@@ -238,11 +253,116 @@ namespace legged_locomotion_mpc
         numerics::almost_eq(steppingFrequency, staticParams_.minimumSteppingFrequency, SCALAR_EPSILON);
     }
 
-    scalar_t GaitPlanner::getContactPreservingSwingRatio(scalar_t time, scalar_t currentSwingRatio,
-      scalar_t newSwingRatio, const std::vector<scalar_t>& phaseOffsets) const
+    scalar_t GaitPlanner::getPhaseOffsetRate(scalar_t steppingFrequency) const
     {
-      // Phases of end effectors at time, same as in applyDynamicParameters()
+      return std::min(staticParams_.maximumPhaseOffsetRate,
+        Definitions::MAX_PHASE_OFFSET_RATE_TO_STEPPING_FREQUENCY * steppingFrequency);
+    }
+
+    void GaitPlanner::appendPhaseOffsetsTransitionModes(scalar_t startTime, scalar_t endTime)
+    {
+      auto& eventTimes = modeSchedule_.eventTimes;
+      auto& modeSequence = modeSchedule_.modeSequence;
+
+      // Last segment of the phase controller is used after start time: base phase moves with stepping
+      // frequency, phase offsets move linearly until they reach the target
+      const size_t endEffectorNumber = staticParams_.endEffectorNumber;
+      const scalar_t frequency = dynamicParams_.steppingFrequency;
+      const scalar_t swingRatio = dynamicParams_.swingRatio;
+      const scalar_t rate = phaseController_.getLastPhaseOffsetRate();
+      const scalar_t basePhase = phaseController_.getBasePhaseAfterTime(startTime);
+      const auto startOffsets = phaseController_.getPhaseOffsetsAtTime(startTime);
+
+      // Contact changes (time, end effector) of every end effector between start and end time
+      std::vector<std::pair<scalar_t, size_t>> changes;
+      contact_flags_t flags;
+      for(size_t i = 0; i < endEffectorNumber; ++i)
+      {
+        scalar_t phase = basePhase;
+        scalar_t offsetVelocity = 0.0;
+        scalar_t offsetDuration = 0.0;
+        if(i > 0)
+        {
+          phase += startOffsets[i - 1];
+          const scalar_t difference = getShortestPhaseDifference(startOffsets[i - 1],
+            dynamicParams_.phaseOffsets[i - 1]);
+          if(rate > 0.0)
+          {
+            offsetVelocity = std::copysign(rate, difference);
+            offsetDuration = std::abs(difference) / rate;
+          }
+        }
+        phase = normalizePhase(phase);
+
+        // Phase just after start time, as in getDynamicModeSequenceTemplate()
+        flags[i] = phase >= swingRatio;
+
+        // Phase is linear in time in two parts: while offset moves and after it
+        const std::array<std::pair<scalar_t, scalar_t>, 2> parts = {{
+          {frequency + offsetVelocity, std::min(offsetDuration, endTime - startTime)},
+          {frequency, std::max(0.0, endTime - startTime - offsetDuration)}}};
+
+        scalar_t partStartTime = startTime;
+        for(const auto& [velocity, duration]: parts)
+        {
+          if(duration <= 0.0) continue;
+          if(velocity > 0.0)
+          {
+            // Contact changes at lift off (phase k) and touchdown (phase k + swing ratio) after the part start
+            const scalar_t partEndPhase = phase + velocity * duration;
+            const scalar_t cycle = std::floor(phase);
+            for(scalar_t k = cycle; k <= partEndPhase; k += 1.0)
+            {
+              for(const scalar_t change: {k, k + swingRatio})
+              {
+                if(change > phase && change <= partEndPhase)
+                {
+                  changes.emplace_back(partStartTime + (change - phase) / velocity, i);
+                }
+              }
+            }
+            phase = partEndPhase;
+          }
+          partStartTime += duration;
+        }
+      }
+      std::sort(changes.begin(), changes.end());
+
+      const auto appendMode = [&](const contact_flags_t& modeFlags, scalar_t modeEndTime)
+      {
+        const size_t mode = contactFlags2ModeNumber(modeFlags);
+        if(mode == modeSequence.back())
+        {
+          eventTimes.back() = modeEndTime;
+        }
+        else
+        {
+          modeSequence.push_back(mode);
+          eventTimes.push_back(modeEndTime);
+        }
+      };
+
+      size_t index = 0;
+      while(index < changes.size())
+      {
+        // Changes closer than MIN_TIME_BETWEEN_CHANGES to the first one are one change
+        const scalar_t changeTime = changes[index].first;
+        appendMode(flags, changeTime);
+        while(index < changes.size() && changes[index].first - changeTime < Definitions::MIN_TIME_BETWEEN_CHANGES)
+        {
+          flags[changes[index].second] = !flags[changes[index].second];
+          ++index;
+        }
+      }
+      appendMode(flags, endTime);
+    }
+
+    scalar_t GaitPlanner::getContactPreservingSwingRatio(scalar_t time, scalar_t currentSwingRatio,
+      scalar_t newSwingRatio) const
+    {
+      // Phases of end effectors at time, same as in applyDynamicParameters() (phase offsets are continuous)
       const scalar_t basePhase = phaseController_.getPhasesAtTime(time)[0];
+      const auto phaseOffsets = phaseController_.getPhaseOffsetsAtTime(time);
       std::vector<scalar_t> phases(staticParams_.endEffectorNumber);
       phases[0] = normalizePhase(basePhase - SCALAR_EPSILON);
       for(size_t i = 1; i < staticParams_.endEffectorNumber; ++i)
@@ -418,7 +538,8 @@ namespace legged_locomotion_mpc
     }
 
     void GaitPlanner::applyDynamicParameters(scalar_t time,
-      const GaitDynamicParameters& clampedParams, std::optional<scalar_t> newBasePhase)
+      const GaitDynamicParameters& clampedParams, std::optional<scalar_t> newBasePhase,
+      scalar_t phaseOffsetRate)
     {
       assert(time >= currentDynamicParamsTime_);
 
@@ -436,7 +557,11 @@ namespace legged_locomotion_mpc
       // Check mode with new parameters at time t
       const scalar_t basePhase = newBasePhase ? *newBasePhase : naturalBasePhase;
       const scalar_t swingRatio = clampedParams.swingRatio;
-      const auto& offsets = clampedParams.phaseOffsets;
+
+      // Rate limited phase offsets start from their values at time
+      if(newBasePhase) phaseOffsetRate = 0.0;
+      const auto offsets = phaseOffsetRate > 0.0 ? phaseController_.getPhaseOffsetsAtTime(time) :
+        clampedParams.phaseOffsets;
       std::vector<scalar_t> newPhase(staticParams_.endEffectorNumber);
       contact_flags_t newFlags;
 
@@ -480,7 +605,7 @@ namespace legged_locomotion_mpc
         }
         else
         {
-          phaseController_.update(currentDynamicParamsTime_, clampedParams);
+          phaseController_.updateWithPhaseOffsetRate(currentDynamicParamsTime_, clampedParams, phaseOffsetRate);
         }
 
         // Event at the change time, mode after it is a placeholder: getModeSchedule() tiles from this event
@@ -514,7 +639,7 @@ namespace legged_locomotion_mpc
         }
         else
         {
-          phaseController_.update(currentDynamicParamsTime_, clampedParams);
+          phaseController_.updateWithPhaseOffsetRate(currentDynamicParamsTime_, clampedParams, phaseOffsetRate);
         }
 
         eventTimes.push_back(currentDynamicParamsTime_);

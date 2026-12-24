@@ -234,6 +234,126 @@ TEST(GaitPlannerRateLimitTest, phaseOffsetsChangeIsApplied)
   expectConsistentModeSchedule(planner, modeSchedule, 0.25, 0.25 + HORIZON);
 }
 
+TEST(GaitPlannerRateLimitTest, phaseOffsetsChangeLinearly)
+{
+  const scalar_t offsetRate = 0.5;
+  GaitStaticParameters params = staticParameters(0.0, 0.0);
+  params.maximumPhaseOffsetRate = offsetRate;
+  GaitPlanner planner(params, trot(2.0, 0.4), 0.0);
+  planner.getModeSchedule(0.0, HORIZON);
+
+  // Trot to pace: offsets 0.5 -> 0.0 and 0.0 -> 0.5 (half cycle, both forward), the third one stays
+  GaitDynamicParameters pace = trot(2.0, 0.4);
+  pace.phaseOffsets = {0.5, 0.0, 0.5};
+  const scalar_t changeTime = UPDATE_OFFSET;
+
+  // Phases and contact flags at the change time do not change (checked in mpcIteration())
+  ModeSchedule previousSchedule = mpcIteration(planner, 0.0, &pace);
+  EXPECT_EQ(planner.getDynamicParameters(), pace);
+
+  // Offsets from phases: linear in time, half cycle in 1 s
+  const auto offsetsAtTime = [&planner](scalar_t time)
+  {
+    const auto phases = planner.getPhasesAtTime(time);
+    return std::vector<scalar_t>{normalizePhase(phases[1] - phases[0]), normalizePhase(phases[2] - phases[0]),
+      normalizePhase(phases[3] - phases[0])};
+  };
+  const auto halfWay = offsetsAtTime(changeTime + 0.5);
+  EXPECT_NEAR(halfWay[0], 0.5, 1e-9);
+  EXPECT_NEAR(halfWay[1], 0.75, 1e-9);
+  EXPECT_NEAR(halfWay[2], 0.25, 1e-9);
+  const auto end = offsetsAtTime(changeTime + 1.0 + 1e-6);
+  EXPECT_NEAR(end[0], 0.5, 1e-6);
+  EXPECT_NEAR(normalizePhase(end[1] + 0.5) - 0.5, 0.0, 1e-6);
+  EXPECT_NEAR(end[2], 0.5, 1e-6);
+
+  for(size_t k = 1; k < 80; ++k)
+  {
+    const scalar_t initTime = MPC_PERIOD * static_cast<scalar_t>(k);
+    const auto modeSchedule = mpcIteration(planner, initTime);
+
+    // The whole change is planned at once: event times of the previous plan are not moved
+    // (events at the ends of horizons are not compared)
+    for(const scalar_t eventTime: previousSchedule.eventTimes)
+    {
+      if(eventTime <= initTime + 1e-6 || eventTime >= initTime + HORIZON - MPC_PERIOD - 1e-6) continue;
+      const auto& eventTimes = modeSchedule.eventTimes;
+      const bool found = std::any_of(eventTimes.begin(), eventTimes.end(),
+        [eventTime](scalar_t time) {return std::abs(time - eventTime) < 1e-9;});
+      EXPECT_TRUE(found) << "event " << eventTime << " in iteration " << k;
+    }
+    previousSchedule = modeSchedule;
+  }
+}
+
+TEST(GaitPlannerRateLimitTest, phaseOffsetsMoveTheShorterWay)
+{
+  GaitStaticParameters params = staticParameters(0.0, 0.0);
+  params.maximumPhaseOffsetRate = 0.4;
+  GaitDynamicParameters start = trot(1.0, 0.2);
+  start.phaseOffsets = {0.5, 0.5, 0.9};
+  GaitPlanner planner(params, start, 0.0);
+  planner.getModeSchedule(0.0, HORIZON);
+
+  // 0.9 -> 0.1 through 1.0 (0.2 of the cycle in 0.5 s), not back through 0.5 (0.8 of the cycle)
+  GaitDynamicParameters target = start;
+  target.phaseOffsets = {0.5, 0.5, 0.1};
+  planner.updateDynamicParameters(0.1, target);
+  const auto modeSchedule = planner.getModeSchedule(0.0, HORIZON);
+  expectConsistentModeSchedule(planner, modeSchedule, 0.0, HORIZON);
+
+  for(scalar_t time = 0.1; time < 0.6; time += 0.01)
+  {
+    const auto phases = planner.getPhasesAtTime(time);
+    const scalar_t offset = normalizePhase(phases[3] - phases[0]);
+    const scalar_t expected = normalizePhase(0.9 + 0.4 * (time - 0.1));
+    EXPECT_NEAR(normalizePhase(offset - expected + 0.5) - 0.5, 0.0, 1e-9) << "time " << time;
+  }
+  const auto phases = planner.getPhasesAtTime(0.7);
+  EXPECT_NEAR(normalizePhase(phases[3] - phases[0] + 0.5) - 0.5, 0.1, 1e-9);
+}
+
+TEST(GaitPlannerRateLimitTest, phaseOffsetRateIsLimitedByFrequency)
+{
+  // Phase of an end effector moves at least half as fast as the base phase
+  GaitStaticParameters params = staticParameters(0.0, 0.0);
+  params.maximumPhaseOffsetRate = 5.0;
+  GaitPlanner planner(params, trot(1.0, 0.4), 0.0);
+  planner.getModeSchedule(0.0, HORIZON);
+
+  GaitDynamicParameters target = trot(1.0, 0.4);
+  target.phaseOffsets = {0.5, 0.5, 0.3};
+  planner.updateDynamicParameters(0.1, target);
+  const auto modeSchedule = planner.getModeSchedule(0.0, HORIZON);
+  expectConsistentModeSchedule(planner, modeSchedule, 0.0, HORIZON);
+
+  const auto phases = planner.getPhasesAtTime(0.3);
+  EXPECT_NEAR(normalizePhase(phases[3] - phases[0]), 0.1, 1e-9);
+}
+
+TEST(GaitPlannerRateLimitTest, frequencyChangeDuringPhaseOffsetsChange)
+{
+  GaitStaticParameters params = staticParameters(1.0, 0.5);
+  params.maximumPhaseOffsetRate = 0.5;
+  GaitPlanner planner(params, trot(1.5, 0.4), 0.0);
+  planner.getModeSchedule(0.0, HORIZON);
+
+  GaitDynamicParameters target = trot(2.5, 0.3);
+  target.phaseOffsets = {0.0, 0.5, 0.5};
+  mpcIteration(planner, 0.0, &target);
+  for(size_t k = 1; k < 80; ++k)
+  {
+    mpcIteration(planner, MPC_PERIOD * static_cast<scalar_t>(k));
+  }
+  EXPECT_EQ(planner.getDynamicParameters(), target);
+  const scalar_t time = MPC_PERIOD * 80.0;
+  planner.getModeSchedule(time, time + HORIZON);
+  const auto phases = planner.getPhasesAtTime(time + 0.5);
+  EXPECT_NEAR(normalizePhase(phases[1] - phases[0] + 0.5) - 0.5, 0.0, 1e-9);
+  EXPECT_NEAR(normalizePhase(phases[2] - phases[0]), 0.5, 1e-9);
+  EXPECT_NEAR(normalizePhase(phases[3] - phases[0]), 0.5, 1e-9);
+}
+
 TEST(GaitPlannerRateLimitTest, newTargetDuringRamp)
 {
   const scalar_t frequencyRate = 1.0;
@@ -284,6 +404,7 @@ TEST(GaitPlannerRateLimitTest, staticParametersLoader)
   const auto noLimit = load("");
   EXPECT_EQ(noLimit.maximumSteppingFrequencyRate, 0.0);
   EXPECT_EQ(noLimit.maximumSwingRatioRate, 0.0);
+  EXPECT_EQ(noLimit.maximumPhaseOffsetRate, 0.0);
 
   const auto limited = load("  maximumSteppingFrequencyRate 2.0\n  maximumSwingRatioRate 0.5\n");
   EXPECT_EQ(limited.maximumSteppingFrequencyRate, 2.0);
@@ -292,4 +413,9 @@ TEST(GaitPlannerRateLimitTest, staticParametersLoader)
   EXPECT_THROW(load("  maximumSteppingFrequencyRate -1.0\n"), std::invalid_argument);
   // Too small to change parameters by GAIT_PARAMETERS_EPS in MAX_PARAMETERS_STEP_DURATION
   EXPECT_THROW(load("  maximumSwingRatioRate 0.001\n"), std::invalid_argument);
+
+  EXPECT_EQ(load("  maximumPhaseOffsetRate 0.5\n").maximumPhaseOffsetRate, 0.5);
+  EXPECT_THROW(load("  maximumPhaseOffsetRate -0.5\n"), std::invalid_argument);
+  // Linear change, no minimum
+  EXPECT_EQ(load("  maximumPhaseOffsetRate 0.001\n").maximumPhaseOffsetRate, 0.001);
 }
