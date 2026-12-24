@@ -33,7 +33,7 @@ namespace legged_locomotion_rl
    * Terrain of the scene for the MPC: height map of the whole terrain area segmented into planes (slow, do it once
    * for all environments)
    * @param [in] scene: MuJoCo scene
-   * @param [in] settings: resolution and margin of the height map
+   * @param [in] settings: resolution and margin of the height map, thresholds of its segmentation into planes
    * @return terrain in the world frame
    */
   std::unique_ptr<terrain_model::TerrainModel> createMujocoTerrain(const MujocoScene& scene,

@@ -24,6 +24,8 @@
 #include <stdexcept>
 #include <utility>
 
+#include <Eigen/LU>
+
 #include <terrain_model/core/TerrainModel.hpp>
 
 namespace legged_locomotion_rl
@@ -96,6 +98,11 @@ namespace legged_locomotion_rl
     }
     motorStrengths_.assign(joints_.size(), 1.0);
 
+    // Transmissions of the simulated robot in the joint order of the controller (checked by JointTransmissions)
+    const floating_base_model::JointTransmissions transmissions(jointNames_, settings.jointTransmissions);
+    jointToActuatorEffortMap_ = transmissions.getJointToActuatorEffortMap();
+    actuatorToJointEffortMap_ = jointToActuatorEffortMap_.inverse();
+
     endEffectorOfGeom_.assign(model.ngeom, -1);
     for(size_t i = 0; i < endEffectorNames_.size(); ++i)
     {
@@ -117,6 +124,8 @@ namespace legged_locomotion_rl
 
     state_.jointPositions = vector_t::Zero(jointNames_.size());
     state_.jointVelocities = vector_t::Zero(jointNames_.size());
+    jointTorques_ = vector_t::Zero(jointNames_.size());
+    actuatorTorques_ = vector_t::Zero(jointNames_.size());
     appliedTorques_ = vector_t::Zero(jointNames_.size());
     mj_forward(&model, data_.get());
     updateState();
@@ -215,6 +224,7 @@ namespace legged_locomotion_rl
       data_->qvel[joints_[i].velocityIndex] = state.jointVelocities(i);
     }
 
+    actuatorTorques_.setZero();
     appliedTorques_.setZero();
     mj_forward(&model, data_.get());
     updateState();
@@ -268,14 +278,24 @@ namespace legged_locomotion_rl
 
     for(long k = 0; k < stepNumber; ++k)
     {
+      // Joint controller in the joint space, limits and strengths of the actuators
       for(size_t i = 0; i < joints_.size(); ++i)
       {
         const Joint& joint = joints_[i];
-        const scalar_t torque = command.jointTorques(i)
+        jointTorques_(i) = command.jointTorques(i)
           + joint.positionGain * (command.jointPositions(i) - data_->qpos[joint.positionIndex])
           + joint.velocityGain * (command.jointVelocities(i) - data_->qvel[joint.velocityIndex]);
-        appliedTorques_(i) = motorStrengths_[i] * std::clamp(torque, joint.minimumTorque, joint.maximumTorque);
-        data_->qfrc_applied[joint.velocityIndex] = appliedTorques_(i);
+      }
+      actuatorTorques_.noalias() = jointToActuatorEffortMap_ * jointTorques_;
+      for(size_t i = 0; i < joints_.size(); ++i)
+      {
+        actuatorTorques_(i) = motorStrengths_[i] * std::clamp(actuatorTorques_(i), joints_[i].minimumTorque,
+          joints_[i].maximumTorque);
+      }
+      appliedTorques_.noalias() = actuatorToJointEffortMap_ * actuatorTorques_;
+      for(size_t i = 0; i < joints_.size(); ++i)
+      {
+        data_->qfrc_applied[joints_[i].velocityIndex] = appliedTorques_(i);
       }
       mj_step(&model, data_.get());
 

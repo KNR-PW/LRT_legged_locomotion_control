@@ -63,9 +63,14 @@ namespace legged_locomotion_rl
       elevation(index(0), index(1)) = static_cast<float>(scene.getTerrainHeight(position.x(), position.y()));
     }
 
-    // Default parameters of the plane decomposition, map is not resampled
+    // Thresholds of the segmentation from the settings, other parameters of the plane decomposition keep their
+    // defaults, map is not resampled
     convex_plane_decomposition::PlaneDecompositionPipeline::Config config;
     config.preprocessingParameters.resolution = resolution;
+    auto& slidingWindow = config.slidingWindowPlaneExtractorParameters;
+    slidingWindow.plane_patch_error_threshold = settings.terrainPlanePatchErrorThreshold;
+    slidingWindow.global_plane_fit_distance_error_threshold = settings.terrainPlaneFitDistanceThreshold;
+    config.ransacPlaneExtractorParameters.epsilon = settings.terrainRansacDistanceThreshold;
     auto planarTerrain = terrain_model::computePlanarTerrain(std::move(gridMap), config);
 
     return std::make_unique<terrain_model::SegmentedPlanesTerrainModel>(std::move(planarTerrain), "world");

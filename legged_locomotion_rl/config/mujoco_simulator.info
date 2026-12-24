@@ -68,6 +68,82 @@ mujoco_simulator_settings
     }
   }
 
+  ; Transmissions between joints and actuators of the simulated robot, format of joint_transmissions of the MPC and
+  ; WBC configs (see legged_wbc.info), required, empty lists: every joint is driven directly by its actuator.
+  ; Torques of the joint controller are limited in the actuator space: actuatorfrcrange of joint i (URDF effort
+  ; limit) is the limit of actuator i. Meldog: four bar linkage of the hip and the knee, the torque of a hip joint
+  ; is the sum of two actuators (up to twice the limit). Values of the robot (the same as in the MPC and the WBC)
+  jointTransmissions
+  {
+    simpleTransmissions
+    {
+      [0]
+      {
+        joint     LFT_joint
+        reduction 9.81                  ; actuator gearbox
+      }
+      [1]
+      {
+        joint     LRT_joint
+        reduction 9.81                  ; actuator gearbox
+      }
+      [2]
+      {
+        joint     RFT_joint
+        reduction 9.81                  ; actuator gearbox
+      }
+      [3]
+      {
+        joint     RRT_joint
+        reduction 9.81                  ; actuator gearbox
+      }
+    }
+
+    differentialTransmissions
+    {
+    }
+
+    fourBarLinkages
+    {
+      [0]
+      {
+        firstJoint              LFH_joint
+        secondJoint             LFK_joint
+        firstJointReduction     1.0     ; n_j1, linkage
+        secondJointReduction    1.0     ; n_j2, linkage (+1: open belt, equal pulleys)
+        firstActuatorReduction  9.81    ; n_a1, actuator gearbox
+        secondActuatorReduction 9.81    ; n_a2, actuator gearbox
+      }
+      [1]
+      {
+        firstJoint              LRH_joint
+        secondJoint             LRK_joint
+        firstJointReduction     1.0     ; n_j1, linkage
+        secondJointReduction    1.0     ; n_j2, linkage (+1: open belt, equal pulleys)
+        firstActuatorReduction  9.81    ; n_a1, actuator gearbox
+        secondActuatorReduction 9.81    ; n_a2, actuator gearbox
+      }
+      [2]
+      {
+        firstJoint              RFH_joint
+        secondJoint             RFK_joint
+        firstJointReduction     1.0     ; n_j1, linkage
+        secondJointReduction    1.0     ; n_j2, linkage (+1: open belt, equal pulleys)
+        firstActuatorReduction  9.81    ; n_a1, actuator gearbox
+        secondActuatorReduction 9.81    ; n_a2, actuator gearbox
+      }
+      [3]
+      {
+        firstJoint              RRH_joint
+        secondJoint             RRK_joint
+        firstJointReduction     1.0     ; n_j1, linkage
+        secondJointReduction    1.0     ; n_j2, linkage (+1: open belt, equal pulleys)
+        firstActuatorReduction  9.81    ; n_a1, actuator gearbox
+        secondActuatorReduction 9.81    ; n_a2, actuator gearbox
+      }
+    }
+  }
+
   ; Contact sensors: end effector is in contact when its normal force is greater [N]
   contactForceThreshold       1.0
 
@@ -75,6 +151,17 @@ mujoco_simulator_settings
   ; (outside of the map the MPC takes flat ground with the height of the map edge)
   terrainMapResolution        0.03
   terrainMapMargin            1.0
+
+  ; Segmentation of the height map into planes for the MPC (convex_plane_decomposition, its other parameters keep
+  ; their defaults). The height map of the scene is exact, so the thresholds are much smaller than for a perceived
+  ; map (0.02, 0.025 and 0.025 m in convex_plane_decomposition_ros): edges of steps higher than about 5 mm separate
+  ; planes (with the perception thresholds steps of 3 cm are merged into planes with errors up to 2.5 cm). Largest
+  ; root mean square distance of a window of 3 x 3 cells from its plane for a planar cell [m], largest distance of a
+  ; cell from the plane of its region before the region is split with RANSAC [m], largest distance of a cell from a
+  ; RANSAC plane [m]
+  terrainPlanePatchErrorThreshold   0.001
+  terrainPlaneFitDistanceThreshold  0.005
+  terrainRansacDistanceThreshold    0.005
 
   ; Domain randomization at every episode start (the MPC and the WBC keep the nominal model): values are uniform
   ; in their ranges from the nominal model of the scene, independently for every body, geom and joint. A
@@ -96,8 +183,8 @@ mujoco_simulator_settings
     minimumFrictionScale        0.7
     maximumFrictionScale        1.25
 
-    ; Every joint: motor strength (scale of the joint controller torque and of its limits), damping and dry
-    ; friction (frictionloss) of the joint
+    ; Every actuator: motor strength (scale of its torque and of its limit), every joint: damping and dry
+    ; friction (frictionloss)
     minimumMotorStrengthScale   0.9
     maximumMotorStrengthScale   1.1
     minimumJointDampingScale    0.5

@@ -1,8 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -15,6 +17,7 @@
 #include <legged_locomotion_rl/mujoco/MujocoScene.hpp>
 #include <legged_locomotion_rl/mujoco/MujocoSimulator.hpp>
 #include <legged_locomotion_rl/mujoco/MujocoSimulatorSettings.hpp>
+#include <legged_locomotion_rl/mujoco/MujocoTerrain.hpp>
 
 using namespace ocs2;
 using namespace legged_locomotion_rl;
@@ -90,6 +93,17 @@ TEST(MujocoSimulatorSettingsTest, loader)
   auto wrongResolution = settings;
   wrongResolution.terrainMapResolution = 0.0;
   EXPECT_THROW(checkMujocoSimulatorSettings(wrongResolution), std::invalid_argument);
+  EXPECT_DOUBLE_EQ(settings.terrainPlanePatchErrorThreshold, 0.001);
+  EXPECT_DOUBLE_EQ(settings.terrainRansacDistanceThreshold, 0.005);
+  auto wrongThreshold = settings;
+  wrongThreshold.terrainPlaneFitDistanceThreshold = 0.0;
+  EXPECT_THROW(checkMujocoSimulatorSettings(wrongThreshold), std::invalid_argument);
+
+  // Transmissions of Meldog: gearboxes of the thigh joints, four bar linkages of hips and knees
+  EXPECT_EQ(settings.jointTransmissions.simpleTransmissions.size(), 4u);
+  EXPECT_EQ(settings.jointTransmissions.differentialTransmissions.size(), 0u);
+  ASSERT_EQ(settings.jointTransmissions.fourBarLinkages.size(), 4u);
+  EXPECT_EQ(settings.jointTransmissions.fourBarLinkages[0].firstJoint, "LFH_joint");
 
   // Randomization: keys of the block are required, scales are positive
   EXPECT_DOUBLE_EQ(settings.randomization.minimumBaseMassScale, 0.85);
@@ -167,6 +181,9 @@ TEST(MujocoSimulatorTest, checks)
   auto wrongJoints = jointNames;
   wrongJoints[0] = "unknown_joint";
   EXPECT_THROW(createSimulator(loadSettings(), wrongJoints), std::invalid_argument);
+  settings = loadSettings();
+  settings.jointTransmissions.fourBarLinkages[0].secondJoint = "unknown_joint";
+  EXPECT_THROW(createSimulator(settings), std::invalid_argument);
   EXPECT_THROW(createSimulator(loadSettings(), jointNames, {"unknown_link"}), std::invalid_argument);
 
   const auto simulator = createSimulator();
@@ -272,6 +289,22 @@ TEST(MujocoSimulatorTest, contactsAndTorques)
   EXPECT_NEAR(torques(8), -34.895, 1e-9);
   EXPECT_GT(simulator->getState().jointVelocities(5), 0.0);
   EXPECT_LT(simulator->getState().jointVelocities(8), 0.0);
+
+  // Four bar linkage (joints 4 and 5: LRH_joint, LRK_joint): the hip torque is the sum of two actuators, the knee
+  // torque is the second actuator, actuators are limited
+  simulator->reset(createState(1.0));
+  command = createCommand(state);
+  command.jointTorques(4) = 60.0;
+  command.jointTorques(5) = 30.0;
+  command.jointTorques(7) = 60.0;
+  simulator->step(command, 0.001);
+  EXPECT_NEAR(simulator->getAppliedJointTorques()(4), 60.0, 1e-9);
+  EXPECT_NEAR(simulator->getAppliedJointTorques()(5), 30.0, 1e-9);
+  EXPECT_NEAR(simulator->getAppliedActuatorTorques()(4), 30.0, 1e-9);
+  EXPECT_NEAR(simulator->getAppliedActuatorTorques()(5), 30.0, 1e-9);
+  // Hip without the knee actuator (joints 7 and 8: RFH_joint, RFK_joint): only its own actuator
+  EXPECT_NEAR(simulator->getAppliedJointTorques()(7), 34.895, 1e-9);
+  EXPECT_NEAR(simulator->getAppliedJointTorques()(8), 0.0, 1e-9);
 }
 
 // Every body of the robot, every geom and joint get their own values from the nominal model of the scene
@@ -419,5 +452,91 @@ TEST(MujocoSceneTest, trainingScene)
     EXPECT_EQ(simulator.getState().contacts.to_ulong(), 0b1111u) << place.name;
     EXPECT_GT(simulator.getState().basePosition.z() - groundHeight, 0.33) << place.name;
     EXPECT_LT(simulator.getState().baseLinearVelocity.norm(), 0.01) << place.name;
+  }
+}
+
+// Terrain of the MPC agrees with the training scene on every tile: away from edges of steps and stones, the plane
+// under a point is at the height of the scene and horizontal (the terrain of each tile is printed)
+TEST(MujocoTerrainTest, trainingScene)
+{
+  const MujocoScene scene(TRAINING_SCENE_FILE);
+  const auto terrain = createMujocoTerrain(scene, loadSettings());
+
+  // Tiles of the scene are 6 m wide with the start place in the middle. Points closer to an edge than two grid
+  // steps are skipped, cells of the height map there mix heights of both sides.
+  constexpr scalar_t halfSize = 2.5;
+  constexpr scalar_t gridStep = 0.05;
+  constexpr int pointNumber = 101;
+  constexpr int edgeSteps = 2;
+  constexpr scalar_t heightTolerance = 0.01;
+  constexpr scalar_t tiltTolerance = 0.05;
+  for(const auto& place: scene.getStartPlaces())
+  {
+    const auto getX = [&place](int i) { return place.x - halfSize + i * gridStep; };
+    const auto getY = [&place](int j) { return place.y - halfSize + j * gridStep; };
+    std::vector<scalar_t> heights(pointNumber * pointNumber);
+    for(int i = 0; i < pointNumber; ++i)
+    {
+      for(int j = 0; j < pointNumber; ++j)
+      {
+        heights[i * pointNumber + j] = scene.getTerrainHeight(getX(i), getY(j));
+      }
+    }
+
+    size_t checkedPoints = 0;
+    size_t wrongPoints = 0;
+    scalar_t maximumError = 0.0;
+    scalar_t maximumTilt = 0.0;
+    terrain_model::vector2_t worstPoint = terrain_model::vector2_t::Zero();
+    for(int i = edgeSteps; i < pointNumber - edgeSteps; ++i)
+    {
+      for(int j = edgeSteps; j < pointNumber - edgeSteps; ++j)
+      {
+        const scalar_t height = heights[i * pointNumber + j];
+        bool nearEdge = false;
+        for(int di = -edgeSteps; di <= edgeSteps && !nearEdge; ++di)
+        {
+          for(int dj = -edgeSteps; dj <= edgeSteps && !nearEdge; ++dj)
+          {
+            nearEdge = std::abs(heights[(i + di) * pointNumber + j + dj] - height) > 1e-6;
+          }
+        }
+        if(nearEdge)
+        {
+          continue;
+        }
+        ++checkedPoints;
+
+        // The plane can be found next to the point, its height is taken at the point
+        const terrain_model::vector3_t point(getX(i), getY(j), height);
+        const auto plane = terrain->getLocalTerrainAtPositionInWorldAlongGravity(point);
+        const terrain_model::vector3_t normal = plane.getSurfaceNormalInWorld();
+        const terrain_model::vector3_t& position = plane.getPosition();
+        const scalar_t planeHeight = position.z() - (normal.x() * (point.x() - position.x())
+          + normal.y() * (point.y() - position.y())) / normal.z();
+        const scalar_t error = std::abs(planeHeight - height);
+        maximumTilt = std::max(maximumTilt, std::acos(std::min(normal.z(), 1.0)));
+        if(error > heightTolerance)
+        {
+          ++wrongPoints;
+        }
+        if(error > maximumError)
+        {
+          maximumError = error;
+          worstPoint = point.head<2>();
+        }
+      }
+    }
+
+    const scalar_t startHeight = heights[(pointNumber / 2) * pointNumber + pointNumber / 2];
+    const scalar_t smoothedError = terrain->getSmoothedPosition({place.x, place.y}).z() - startHeight;
+    std::cout << place.name << ": " << checkedPoints << " points away from edges, " << wrongPoints
+      << " with a plane error over " << heightTolerance << " m, largest error " << maximumError << " m at "
+      << worstPoint.transpose() << ", largest tilt " << maximumTilt * 180.0 / M_PI
+      << " deg, smoothed height error at the start " << smoothedError << " m" << std::endl;
+
+    ASSERT_GT(checkedPoints, 0u) << place.name;
+    EXPECT_LT(maximumError, heightTolerance) << place.name << " at " << worstPoint.transpose();
+    EXPECT_LT(maximumTilt, tiltTolerance) << place.name;
   }
 }

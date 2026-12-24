@@ -25,6 +25,8 @@
 
 #include <ocs2_core/Types.h>
 
+#include <floating_base_model/JointTransmissions.hpp>
+
 namespace legged_locomotion_rl
 {
   /** Settings of the MujocoSimulator (config/mujoco_simulator.info) */
@@ -40,12 +42,25 @@ namespace legged_locomotion_rl
     // By joint names of the robot model (every joint, checked by the MujocoSimulator)
     std::map<std::string, JointGains> jointGains;
 
+    // Transmissions between joints and actuators of the simulated robot (format of joint_transmissions of the MPC
+    // and WBC configs). Torques of the joint controller are limited in the actuator space: limits of the scene
+    // (actuatorfrcrange of joint i) and motor strengths are limits and strengths of actuator i
+    floating_base_model::JointTransmissionsSettings jointTransmissions;
+
     // End effector is in contact when its normal force is greater [N]
     ocs2::scalar_t contactForceThreshold = 0.0;
 
     // Height map of the terrain: size of cells [m], margin around all terrain geoms and start places [m]
     ocs2::scalar_t terrainMapResolution = 0.0;
     ocs2::scalar_t terrainMapMargin = 0.0;
+
+    // Segmentation of the height map into planes (other parameters of the plane decomposition keep their defaults):
+    // largest root mean square distance of a window of 3 x 3 cells from its plane for a planar cell [m], largest
+    // distance of a cell from the plane of its region before the region is split with RANSAC [m], largest distance
+    // of a cell from a RANSAC plane [m]
+    ocs2::scalar_t terrainPlanePatchErrorThreshold = 0.0;
+    ocs2::scalar_t terrainPlaneFitDistanceThreshold = 0.0;
+    ocs2::scalar_t terrainRansacDistanceThreshold = 0.0;
 
     /**
      * Domain randomization: every value is sampled uniformly in its range from the nominal model of the scene
@@ -68,8 +83,8 @@ namespace legged_locomotion_rl
       ocs2::scalar_t minimumFrictionScale = 1.0;
       ocs2::scalar_t maximumFrictionScale = 1.0;
 
-      // Every joint: motor strength (scale of the torque of the joint controller and of its limits), damping
-      // and dry friction (frictionloss) scales
+      // Every actuator: motor strength (scale of its torque and of its limit), every joint: damping and dry
+      // friction (frictionloss) scales
       ocs2::scalar_t minimumMotorStrengthScale = 1.0;
       ocs2::scalar_t maximumMotorStrengthScale = 1.0;
       ocs2::scalar_t minimumJointDampingScale = 1.0;

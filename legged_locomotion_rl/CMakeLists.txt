@@ -15,6 +15,7 @@ find_package(Threads REQUIRED)
 
 set(THIS_PACKAGE_DEPENDS
   ocs2_core
+  floating_base_model
   terrain_model
   legged_locomotion_controller
 )

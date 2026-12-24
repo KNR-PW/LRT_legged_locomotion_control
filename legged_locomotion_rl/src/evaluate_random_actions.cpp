@@ -251,12 +251,22 @@ namespace
         results.mpcDivergences += environment.getMpcDivergences();
         results.reward += environment.getReward();
 
-        // Position, tilt [deg] and velocity (heading, lateral, yaw rate) of the base, MPC divergences
+        // Position, tilt [deg] and velocity (heading, lateral, yaw rate) of the base, largest joint torque of the
+        // WBC [Nm] (joint space: with transmissions it can be above the actuator limits), MPC divergences
         const auto& state = environment.getSimulator().getState();
         const double baseAxisZ = (state.baseOrientation * Eigen::Vector3d::UnitZ()).z();
         const double tilt = std::acos(std::clamp(baseAxisZ, -1.0, 1.0));
+        LeggedEnvironment::Observation observation;
+        environment.observe(observation);
+        double maximumTorque = 0.0;
+        for(size_t i = 0; i < definitions::JOINT_NUMBER; ++i)
+        {
+          maximumTorque = std::max(maximumTorque, std::abs(observation[definitions::JOINT_TORQUES_INDEX + i]
+            * environment.getSettings().jointTorqueScale));
+        }
         history << "  " << state.time << " s: x " << state.basePosition.x() << " y "
           << state.basePosition.y() << " z " << state.basePosition.z() << " tilt " << tilt * 180.0 / M_PI
+          << " joint torque " << maximumTorque
           << " v " << state.baseLinearVelocity.x() << " " << state.baseLinearVelocity.y() << " "
           << state.baseAngularVelocity.z() << " command " << environment.getCommand()[0] << " "
           << environment.getCommand()[1] << " " << environment.getCommand()[2] << " push "

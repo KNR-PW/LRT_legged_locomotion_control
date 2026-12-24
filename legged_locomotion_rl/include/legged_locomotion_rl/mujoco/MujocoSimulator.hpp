@@ -36,8 +36,10 @@ namespace legged_locomotion_rl
    * bodies below it, other geoms are the terrain.
    *
    * Joint command is constant during step(), as the joint controller of the robot gets it. Joint torques (command
-   * and feedback) are computed in every physics step, limited to the limits of the model (actuatorfrcrange) and
-   * scaled by the motor strength of the joint.
+   * and feedback) are computed in every physics step, mapped to actuator torques with the transmissions of the
+   * settings (e.g. a four bar linkage: torque of a hip joint is the sum of two actuators), limited to the limits of
+   * the model (actuatorfrcrange of joint i is the limit of actuator i), scaled by the motor strengths of the
+   * actuators and mapped back to joint torques.
    *
    * Every simulator has its own copy of the scene model, randomize() changes it (masses, inertias and centers of
    * mass of the robot bodies, friction of all geoms, damping and dry friction of the joints, motor strengths),
@@ -79,8 +81,11 @@ namespace legged_locomotion_rl
 
       const RobotState& getState() const override { return state_; }
 
-      /** Joint torques of the last physics step (after limits) [Nm] */
+      /** Joint torques of the last physics step (after limits of the actuators) [Nm] */
       const ocs2::vector_t& getAppliedJointTorques() const { return appliedTorques_; }
+
+      /** Actuator torques of the last physics step (after limits, at the gearbox outputs) [Nm] */
+      const ocs2::vector_t& getAppliedActuatorTorques() const { return actuatorTorques_; }
 
       /** MuJoCo model of the simulator (randomized), e.g. for visualization */
       const mjModel& getModel() const { return *model_; }
@@ -91,7 +96,7 @@ namespace legged_locomotion_rl
       /** External force at the center of mass of the base in the world frame [N] */
       const vector3_t& getBaseExternalForce() const { return baseExternalForce_; }
 
-      /** Motor strengths of the joints (scales of their torques) in the joint order of the simulator */
+      /** Motor strengths of the actuators (scales of their torques), actuator i has the index of joint i */
       const std::vector<ocs2::scalar_t>& getMotorStrengths() const { return motorStrengths_; }
 
     private:
@@ -102,6 +107,7 @@ namespace legged_locomotion_rl
         int velocityIndex = 0;
         ocs2::scalar_t positionGain = 0.0;
         ocs2::scalar_t velocityGain = 0.0;
+        // Limits of the actuator with the index of the joint
         ocs2::scalar_t minimumTorque = 0.0;
         ocs2::scalar_t maximumTorque = 0.0;
       };
@@ -128,6 +134,10 @@ namespace legged_locomotion_rl
       std::vector<Joint> joints_;
       std::vector<ocs2::scalar_t> motorStrengths_;
 
+      // Effort maps of the transmissions: actuator torques from joint torques and back
+      ocs2::matrix_t jointToActuatorEffortMap_;
+      ocs2::matrix_t actuatorToJointEffortMap_;
+
       // External force at the center of mass of the base in the world frame
       vector3_t baseExternalForce_ = vector3_t::Zero();
 
@@ -136,6 +146,8 @@ namespace legged_locomotion_rl
       std::vector<ocs2::scalar_t> normalForces_;
 
       RobotState state_;
+      ocs2::vector_t jointTorques_;
+      ocs2::vector_t actuatorTorques_;
       ocs2::vector_t appliedTorques_;
   };
 

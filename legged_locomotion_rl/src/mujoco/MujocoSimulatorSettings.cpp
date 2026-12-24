@@ -82,6 +82,15 @@ namespace legged_locomotion_rl
       throw std::invalid_argument("[MujocoSimulatorSettings]: Terrain map resolution has to be finite and "
         "positive!");
     }
+    for(const scalar_t threshold: {settings.terrainPlanePatchErrorThreshold, settings.terrainPlaneFitDistanceThreshold,
+      settings.terrainRansacDistanceThreshold})
+    {
+      if(!std::isfinite(threshold) || !(threshold > 0.0))
+      {
+        throw std::invalid_argument("[MujocoSimulatorSettings]: Thresholds of the terrain plane segmentation have "
+          "to be finite and positive!");
+      }
+    }
   }
 
   /******************************************************************************************************/
@@ -133,9 +142,16 @@ namespace legged_locomotion_rl
       settings.jointGains[jointName] = gains;
     }
 
+    // Required block with required (possibly empty) lists of transmissions
+    settings.jointTransmissions = floating_base_model::loadJointTransmissionsSettings(filename,
+      fieldName + ".jointTransmissions", verbose);
+
     load("contactForceThreshold", settings.contactForceThreshold);
     load("terrainMapResolution", settings.terrainMapResolution);
     load("terrainMapMargin", settings.terrainMapMargin);
+    load("terrainPlanePatchErrorThreshold", settings.terrainPlanePatchErrorThreshold);
+    load("terrainPlaneFitDistanceThreshold", settings.terrainPlaneFitDistanceThreshold);
+    load("terrainRansacDistanceThreshold", settings.terrainRansacDistanceThreshold);
 
     auto& randomization = settings.randomization;
     load("randomization.minimumBaseMassScale", randomization.minimumBaseMassScale);
