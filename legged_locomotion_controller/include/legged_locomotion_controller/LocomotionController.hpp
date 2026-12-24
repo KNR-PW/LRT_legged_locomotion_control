@@ -180,6 +180,7 @@ namespace legged_locomotion_controller
        * Creates the MPC (CppAD libraries are compiled or loaded, slow) and the WBC for the robot state on flat
        * terrain at z = 0, solves the MPC until the first valid policy. Gait, swing parameters and command are
        * reset to the ones in the model file, the external wrench to zero. Throws when no valid policy is found.
+       * Controllers in parallel threads are reset one after another (creation of the MPC is not thread safe).
        * @param [in] observation: current robot state
        */
       void reset(const Observation& observation);

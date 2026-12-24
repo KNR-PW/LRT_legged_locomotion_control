@@ -24,6 +24,7 @@
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <type_traits>
 
@@ -87,6 +88,10 @@ namespace legged_locomotion_controller
     constexpr scalar_t timeEpsilon = 1e-9;
 
     constexpr scalar_t infinity = std::numeric_limits<scalar_t>::infinity();
+
+    // Creation and destruction of MPC interfaces (CppAD models of ocs2) is not thread safe, controllers in parallel
+    // threads (e.g. learning environments) are reset one after another
+    std::mutex resetMutex;
   } // namespace
 
   /******************************************************************************************************/
@@ -299,6 +304,8 @@ namespace legged_locomotion_controller
   /******************************************************************************************************/
   LocomotionController::Impl::~Impl()
   {
+    const std::lock_guard<std::mutex> lock(resetMutex);
+
     // MPC uses data of the interface
     mpcMrtPtr.reset();
     mpcPtr.reset();
@@ -321,6 +328,8 @@ namespace legged_locomotion_controller
       throw std::invalid_argument("[LocomotionController]: Observation time is not finite!");
     }
     checkObservation(newObservation);
+
+    const std::lock_guard<std::mutex> lock(resetMutex);
 
     started = false;
 
