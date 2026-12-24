@@ -1,0 +1,96 @@
+<!--
+  Meldog for MuJoCo, inertial parameters, joints and limits of meldog.urdf (legged_locomotion_mpc_ros2).
+   - base: body with the free joint, its frame is the base frame of the MPC,
+   - end effectors: geoms with the names of end effector frames of the MPC (centers of foot spheres),
+   - trunk and hip collisions are boxes (meshes in the URDF), there are no collisions between robot links.
+-->
+<mujoco model="meldog">
+  <compiler angle="radian"/>
+
+  <default>
+    <default class="meldog">
+      <joint damping="0.05" frictionloss="0.1312" actuatorfrcrange="-34.895 34.895"/>
+      <!-- Collides only with terrain (contype 1) -->
+      <geom contype="0" conaffinity="1" condim="3" friction="0.8" group="0" rgba="0.2 0.3 0.8 1"/>
+      <default class="meldog_foot">
+        <geom type="sphere" size="0.035" solref="0.005 1" rgba="0.1 0.1 0.1 1"/>
+      </default>
+    </default>
+  </default>
+
+  <worldbody>
+    <body name="trunk_link" pos="0 0 0.4" childclass="meldog">
+      <freejoint name="base_joint"/>
+      <inertial pos="0 0 0" quat="0 0.707107 0 0.707107" mass="10" diaginertia="0.304667 0.224667 0.112667"/>
+      <geom size="0.25 0.1 0.06" pos="0.019774 0 0" type="box"/>
+      <body name="imu_link" pos="0 0 0.055">
+        <inertial pos="0 0 0.005" mass="0.05" diaginertia="1e-06 1e-06 1e-06"/>
+        <geom size="0.03 0.005" type="cylinder"/>
+      </body>
+      <body name="LFH_link" pos="0.084 0.1101 0">
+        <inertial pos="0.126318 0.012309 0.000112" quat="-0.0109529 0.706338 0.0342799 0.706959" mass="2.21" diaginertia="0.0092414 0.008872 0.00363659"/>
+        <joint name="LFT_joint" axis="1 0 0" range="-1.0472 1.0472"/>
+        <geom size="0.06 0.05 0.05" pos="0.12 0 0" type="box"/>
+        <body name="LFUL_link" pos="0.174 0.0925 0">
+          <inertial pos="-0.000467 0.000271 -0.10516" quat="0.708276 0.00282719 -0.00351836 0.705922" mass="0.398" diaginertia="0.00364832 0.003553 0.000309028"/>
+          <joint name="LFH_joint" axis="0 -1 0" range="-6.28319 6.28319"/>
+          <geom size="0.05 0.125" pos="0 0 -0.125" type="cylinder"/>
+          <body name="LFLL_link" pos="0 0 -0.25">
+            <inertial pos="4.8e-05 0 -0.18298" quat="0.707106 0.000740429 0.000740429 0.707106" mass="0.226" diaginertia="0.001838 0.00181101 8.34154e-05"/>
+            <joint name="LFK_joint" axis="0 -1 0" range="-2.79253 2.79253"/>
+            <geom size="0.0275 0.125" pos="0 0 -0.125" type="cylinder"/>
+            <geom name="LFF_link" class="meldog_foot" pos="0 0 -0.25"/>
+          </body>
+        </body>
+      </body>
+      <body name="RFH_link" pos="0.084 -0.1101 0">
+        <inertial pos="0.126318 -0.012309 0.000112" quat="0.0109529 0.706338 -0.0342799 0.706959" mass="2.21" diaginertia="0.0092414 0.008872 0.00363659"/>
+        <joint name="RFT_joint" axis="-1 0 0" range="-1.0472 1.0472"/>
+        <geom size="0.06 0.05 0.05" pos="0.12 0 0" type="box"/>
+        <body name="RFUL_link" pos="0.174 -0.0925 0">
+          <inertial pos="-0.000467 -0.000271 -0.10516" quat="0.705922 -0.00351836 0.00282719 0.708276" mass="0.398" diaginertia="0.00364832 0.003553 0.000309028"/>
+          <joint name="RFH_joint" axis="0 -1 0" range="-6.28319 6.28319"/>
+          <geom size="0.05 0.125" pos="0 0 -0.125" type="cylinder"/>
+          <body name="RFLL_link" pos="0 0 -0.25">
+            <inertial pos="4.8e-05 0 -0.18298" quat="0.707106 0.000740429 0.000740429 0.707106" mass="0.226" diaginertia="0.001838 0.00181101 8.34154e-05"/>
+            <joint name="RFK_joint" axis="0 -1 0" range="-2.79253 2.79253"/>
+            <geom size="0.0275 0.125" pos="0 0 -0.125" type="cylinder"/>
+            <geom name="RFF_link" class="meldog_foot" pos="0 0 -0.25"/>
+          </body>
+        </body>
+      </body>
+      <body name="LRH_link" pos="-0.084 0.1101 0">
+        <inertial pos="-0.126318 0.012309 0.000112" quat="0.0342799 0.706959 -0.0109529 0.706338" mass="2.21" diaginertia="0.0092414 0.008872 0.00363659"/>
+        <joint name="LRT_joint" axis="1 0 0" range="-1.0472 1.0472"/>
+        <geom size="0.06 0.05 0.05" pos="-0.12 0 0" type="box"/>
+        <body name="LRUL_link" pos="-0.174 0.0925 0">
+          <inertial pos="0.000467 0.000271 -0.10516" quat="0.705922 0.00351836 -0.00282719 0.708276" mass="0.398" diaginertia="0.00364832 0.003553 0.000309028"/>
+          <joint name="LRH_joint" axis="0 -1 0" range="-6.28319 6.28319"/>
+          <geom size="0.05 0.125" pos="0 0 -0.125" type="cylinder"/>
+          <body name="LRLL_link" pos="0 0 -0.25">
+            <inertial pos="-4.8e-05 0 -0.18298" quat="0.707106 -0.000740429 -0.000740429 0.707106" mass="0.226" diaginertia="0.001838 0.00181101 8.34154e-05"/>
+            <joint name="LRK_joint" axis="0 -1 0" range="-2.79253 2.79253"/>
+            <geom size="0.0275 0.125" pos="0 0 -0.125" type="cylinder"/>
+            <geom name="LRF_link" class="meldog_foot" pos="0 0 -0.25"/>
+          </body>
+        </body>
+      </body>
+      <body name="RRH_link" pos="-0.084 -0.1101 0">
+        <inertial pos="-0.126318 -0.012309 0.000112" quat="-0.0342799 0.706959 0.0109529 0.706338" mass="2.21" diaginertia="0.0092414 0.008872 0.00363659"/>
+        <joint name="RRT_joint" axis="-1 0 0" range="-1.0472 1.0472"/>
+        <geom size="0.06 0.05 0.05" pos="-0.12 0 0" type="box"/>
+        <body name="RRUL_link" pos="-0.174 -0.0925 0">
+          <inertial pos="0.000467 -0.000271 -0.10516" quat="0.708276 -0.00282719 0.00351836 0.705922" mass="0.398" diaginertia="0.00364832 0.003553 0.000309028"/>
+          <joint name="RRH_joint" axis="0 -1 0" range="-6.28319 6.28319"/>
+          <geom size="0.05 0.125" pos="0 0 -0.125" type="cylinder"/>
+          <body name="RRLL_link" pos="0 0 -0.25">
+            <inertial pos="-4.8e-05 0 -0.18298" quat="0.707106 -0.000740429 -0.000740429 0.707106" mass="0.226" diaginertia="0.001838 0.00181101 8.34154e-05"/>
+            <joint name="RRK_joint" axis="0 -1 0" range="-2.79253 2.79253"/>
+            <geom size="0.0275 0.125" pos="0 0 -0.125" type="cylinder"/>
+            <geom name="RRF_link" class="meldog_foot" pos="0 0 -0.25"/>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>

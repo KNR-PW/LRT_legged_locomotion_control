@@ -136,6 +136,11 @@ namespace legged_locomotion_rl
     checkNotNegative(settings.torqueWeight, "Torque weight");
     checkNotNegative(settings.actionRateWeight, "Action rate weight");
     checkNotNegative(settings.terminationPenalty, "Termination penalty");
+    if(!isFinite(settings.actionFilterFactor) || settings.actionFilterFactor < 0.0 ||
+       !(settings.actionFilterFactor < 1.0))
+    {
+      throw std::invalid_argument("[LeggedEnvironmentSettings]: Action filter factor has to be in [0, 1)!");
+    }
     checkNotNegative(settings.mpcDivergencePenalty, "MPC divergence penalty");
 
     checkNotNegative(settings.minimumBaseHeight, "Minimum base height");
@@ -245,6 +250,7 @@ namespace legged_locomotion_rl
     load("torqueWeight", settings.torqueWeight);
     load("actionRateWeight", settings.actionRateWeight);
     load("terminationPenalty", settings.terminationPenalty);
+    load("actionFilterFactor", settings.actionFilterFactor);
     load("mpcDivergencePenalty", settings.mpcDivergencePenalty);
 
     load("minimumBaseHeight", settings.minimumBaseHeight);

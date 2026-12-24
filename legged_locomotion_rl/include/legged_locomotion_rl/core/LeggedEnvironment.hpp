@@ -48,7 +48,7 @@ namespace legged_locomotion_rl
    * end effectors of endEffectorThreeDofNames, then endEffectorSixDofNames), every element of the action and the
    * observation has a name with the joint or end effector name (getActionNames(), getObservationNames()).
    *
-   * Action (every value in [-1, 1], clipped, Definitions::ACTION_DIM):
+   * Action (every value in [-1, 1], clipped and filtered with actionFilterFactor, Definitions::ACTION_DIM):
    *  stepping frequency, swing ratio, phase offsets of end effectors 1, 2, ... relative to end effector 0,
    *  per end effector: swing height, phase of the swing midpoint, tangential progress and tangential velocity
    *  factor at the midpoint, then virtual external wrench (force, torque) acting at the base frame origin in the
@@ -60,14 +60,14 @@ namespace legged_locomotion_rl
    *  joint positions, velocities and torques, per end effector: planned contact flag, measured contact flag,
    *  time to touchdown and time to lift off (clipped and divided by maximumTimeToContactSwitch), terrain heights
    *  around the base relative to the ground under it (clipped and divided by maximumTerrainHeight), previous
-   *  action
+   *  applied (filtered) action
    *
    * Reward (mean of the controller steps of a decision, then the terms of the decision):
    *  + linearVelocityWeight * exp(-|commanded - measured base linear velocity|^2)
    *  + angularVelocityWeight * exp(-|commanded - measured base angular velocity|^2)
    *  - energyWeight * |joint torques * joint velocities (elementwise)|^2
    *  - torqueWeight * |joint torques|^2
-   *  - actionRateWeight * |action - previous action|^2
+   *  - actionRateWeight * |applied action - previous applied action|^2
    *  - mpcDivergencePenalty * number of diverged MPC solutions of the decision
    *  - terminationPenalty (episode ended)
    *  with joint torques and velocities in the joint space, base velocities in the base frame
@@ -96,8 +96,9 @@ namespace legged_locomotion_rl
         controllerSettings, std::unique_ptr<Simulator> simulator);
 
       /**
-       * New episode: robot is put in the initial state (with noise) in a random start place, controller is reset
-       * (MPC is created, slow) and stands for settleDuration, a new velocity command is sampled.
+       * New episode: robot is put in the initial state (with noise) in a random start place and stands on joint
+       * controllers for settleDuration, then the controller is reset (MPC is created, slow) and a new velocity
+       * command is sampled.
        * @param [in] uniform: random numbers, e.g. the midpoint of the range for a deterministic reset
        */
       void reset(const UniformDistribution& uniform);
@@ -180,14 +181,16 @@ namespace legged_locomotion_rl
       ObservationNames observationNames_;
 
       std::array<ocs2::scalar_t, 3> command_ = {0.0, 0.0, 0.0};
+      // Applied (filtered) action of the last decision
       Action previousAction_;
+      bool firstDecision_ = true;
       ocs2::vector_t jointTorques_;
 
       // Sum of the reward terms of the controller steps of the current decision
       ocs2::scalar_t rewardSum_ = 0.0;
       size_t rewardSteps_ = 0;
 
-      // Diverged MPC solutions of the current decision and in a row (also while settling)
+      // Diverged MPC solutions of the current decision and in a row
       size_t mpcDivergences_ = 0;
       size_t consecutiveMpcDivergences_ = 0;
 

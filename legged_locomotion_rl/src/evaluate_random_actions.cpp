@@ -1,0 +1,382 @@
+// Copyright (c) 2026, Bartłomiej Krajewski
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+
+// You should have received a copy of the GNU General Public License
+// along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+/*
+ * Authors: Bartłomiej Krajewski (https://github.com/BartlomiejK2)
+ */
+
+/**
+ * Runs the environment with random actions (as at the start of training) without a learned policy: shows which
+ * actions make the robot fall and checks the MPC, the WBC and the simulator in many short episodes.
+ * Usage: evaluate_random_actions [environment number] [episodes of every environment] [action groups] [seed]
+ *   [decisions between phase changes] [action filter factor] [MPC config directory]
+ *  - environments run in parallel threads,
+ *  - action groups: comma separated gait (stepping frequency, swing ratio), phases, gaits (phase offsets of a random
+ *    gait of Meldog: trot, pace, bound or walk), swing, wrench, or none or all (without gaits).
+ *    Other actions are constant: trot with swing parameters from the middle of ranges, no virtual wrench,
+ *  - random phase offsets change every given number of decisions (default 1: every decision), other random
+ *    actions in every decision,
+ *  - action filter factor of the environment settings is replaced by the given one,
+ *  - MPC config directory with task.info, legged_model.info and meldog.urdf (default: config of the robot),
+ *    e.g. a copy with another maximum phase offset rate.
+ * Prints the last decisions of every episode that ended before the time limit (FALL), a summary (RESULT) and falls
+ * of every leg layout (LAYOUT: end effectors with the same phase offset) and change of the leg layout (CHANGE).
+ */
+
+#include <algorithm>
+#include <cmath>
+#include <exception>
+#include <iomanip>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <random>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <legged_locomotion_rl/core/LeggedEnvironment.hpp>
+#include <legged_locomotion_rl/core/LeggedEnvironmentSettings.hpp>
+#include <legged_locomotion_rl/mujoco/MujocoSimulator.hpp>
+#include <legged_locomotion_rl/mujoco/MujocoSimulatorSettings.hpp>
+
+using namespace legged_locomotion_rl;
+namespace definitions = legged_locomotion_rl::Definitions;
+
+namespace
+{
+  // Longest episode, 10 s for the decision period 0.1 s
+  constexpr size_t maximumEpisodeLength = 100;
+
+  // Fall in this number of decisions after a change of the leg layout is a fall of the change (1 s)
+  constexpr size_t changeFallDecisions = 10;
+
+  struct Counter
+  {
+    size_t number = 0;
+    size_t falls = 0;
+  };
+
+  struct Results
+  {
+    size_t episodes = 0;
+    size_t decisions = 0;
+    size_t mpcDivergences = 0;
+    double reward = 0.0;
+
+    // Number of episodes with every start place and termination reason
+    std::map<std::string, size_t> terminations;
+
+    // Decisions and falls in every leg layout, changes of the leg layout and falls after them
+    std::map<std::string, Counter> layouts;
+    std::map<std::string, Counter> changes;
+    size_t fallsAfterChange = 0;
+    size_t falls = 0;
+
+    void add(const Results& other)
+    {
+      episodes += other.episodes;
+      decisions += other.decisions;
+      mpcDivergences += other.mpcDivergences;
+      reward += other.reward;
+      fallsAfterChange += other.fallsAfterChange;
+      falls += other.falls;
+      for(const auto& [reason, number]: other.terminations) terminations[reason] += number;
+      for(const auto& [name, counter]: other.layouts)
+      {
+        layouts[name].number += counter.number;
+        layouts[name].falls += counter.falls;
+      }
+      for(const auto& [name, counter]: other.changes)
+      {
+        changes[name].number += counter.number;
+        changes[name].falls += counter.falls;
+      }
+    }
+  };
+
+  // End effectors grouped by their phase offset (relative to end effector 0, in [0, 1)), e.g. trot of Meldog:
+  // "0: RFF_link LRF_link | 0.5: RRF_link LFF_link"
+  std::string getLegLayout(const std::vector<double>& phaseOffsets, const std::vector<std::string>& endEffectorNames)
+  {
+    std::map<long, std::string> groups;
+    for(size_t i = 0; i < endEffectorNames.size(); ++i)
+    {
+      const double offset = i == 0 ? 0.0 : phaseOffsets[i - 1];
+      const long key = std::lround(1000.0 * (offset - std::floor(offset))) % 1000;
+      groups[key] += (groups[key].empty() ? "" : " ") + endEffectorNames[i];
+    }
+    std::ostringstream layout;
+    for(const auto& [key, names]: groups)
+    {
+      layout << (layout.tellp() > 0 ? " | " : "") << static_cast<double>(key) / 1000.0 << ": " << names;
+    }
+    return layout.str();
+  }
+
+  // Phase offsets of end effectors 1, 2, 3 relative to end effector 0 of Meldog gaits (end effector names in the
+  // order of the controller), in [-0.5, 0.5] as in the action
+  std::vector<std::vector<double>> getMeldogGaits(const std::vector<std::string>& endEffectorNames)
+  {
+    const std::vector<std::string> meldogNames = {"RFF_link", "RRF_link", "LFF_link", "LRF_link"};
+    if(endEffectorNames != meldogNames)
+    {
+      throw std::invalid_argument("Gaits are defined for end effectors of Meldog (RFF_link, RRF_link, LFF_link, "
+        "LRF_link)!");
+    }
+    return {
+      {0.5, 0.5, 0.0},    // trot: diagonal legs together
+      {0.0, 0.5, 0.5},    // pace: legs of one side together
+      {0.5, 0.0, 0.5},    // bound: front legs together, rear legs together
+      {-0.25, 0.5, 0.25}  // walk: one leg at a time (right front, left rear, right rear, left front)
+    };
+  }
+
+  // Elements of the action that are random phase offsets
+  bool isPhaseOffset(size_t element)
+  {
+    return element >= definitions::PHASE_OFFSETS_INDEX &&
+      element < definitions::PHASE_OFFSETS_INDEX + definitions::PHASE_OFFSETS_DIM;
+  }
+
+  // Elements of the action that are random
+  std::vector<size_t> getRandomElements(const std::string& groups)
+  {
+    std::vector<size_t> elements;
+    const auto add = [&](const std::string& name, size_t start, size_t size)
+    {
+      if(groups != "all" && ("," + groups + ",").find("," + name + ",") == std::string::npos) return;
+      for(size_t i = start; i < start + size; ++i) elements.push_back(i);
+    };
+    add("gait", definitions::STEPPING_FREQUENCY_INDEX, 2);
+    add("phases", definitions::PHASE_OFFSETS_INDEX, definitions::PHASE_OFFSETS_DIM);
+    add("swing", definitions::SWING_PARAMETERS_INDEX,
+      definitions::SWING_PARAMETER_DIM * definitions::END_EFFECTOR_NUMBER);
+    add("wrench", definitions::WRENCH_INDEX, definitions::WRENCH_DIM);
+    return elements;
+  }
+
+  Results runEpisodes(LeggedEnvironment& environment, size_t episodes, const std::vector<size_t>& randomElements,
+    bool randomGaits, size_t phaseChangeDecisions, unsigned seed)
+  {
+    const auto& endEffectorNames = environment.getController().getEndEffectorNames();
+    const auto gaits = randomGaits ? getMeldogGaits(endEffectorNames) : std::vector<std::vector<double>>();
+
+    std::mt19937 generator(seed);
+    const auto uniform = [&generator](double minimum, double maximum)
+    {
+      return std::uniform_real_distribution<double>(0.0, 1.0)(generator) * (maximum - minimum) + minimum;
+    };
+
+    Results results;
+    for(size_t episode = 0; episode < episodes; ++episode)
+    {
+      environment.reset(uniform);
+
+      // Trot of Meldog: diagonal pairs of end effectors are (0, 3) and (1, 2)
+      LeggedEnvironment::Action action;
+      action.fill(0.0);
+      action[definitions::STEPPING_FREQUENCY_INDEX] = -0.5;
+      action[definitions::PHASE_OFFSETS_INDEX] = -1.0;
+      action[definitions::PHASE_OFFSETS_INDEX + 1] = -1.0;
+
+      size_t length = 0;
+      std::string layout;
+      std::string lastChange;
+      size_t lastChangeDecision = 0;
+      std::ostringstream history;
+      history << std::fixed << std::setprecision(2);
+      while(length < maximumEpisodeLength && !environment.isTerminated())
+      {
+        for(const size_t element: randomElements)
+        {
+          if(!isPhaseOffset(element) || length % phaseChangeDecisions == 0) action[element] = uniform(-1.0, 1.0);
+        }
+        if(randomGaits && length % phaseChangeDecisions == 0)
+        {
+          const auto& gait = gaits[std::min(gaits.size() - 1, static_cast<size_t>(uniform(0.0, 4.0)))];
+          for(size_t i = 0; i < gait.size(); ++i) action[definitions::PHASE_OFFSETS_INDEX + i] = 2.0 * gait[i];
+        }
+        environment.step(action);
+
+        // Leg layout of the decision (gait of the controller), changes after the first decision
+        const std::string newLayout = getLegLayout(environment.getController().getGaitParameters().phaseOffsets,
+          endEffectorNames);
+        if(length > 0 && newLayout != layout)
+        {
+          lastChange = layout + "  ->  " + newLayout;
+          lastChangeDecision = length;
+          ++results.changes[lastChange].number;
+        }
+        layout = newLayout;
+        ++results.layouts[layout].number;
+        ++length;
+        results.mpcDivergences += environment.getMpcDivergences();
+        results.reward += environment.getReward();
+
+        // Position, tilt [deg] and velocity (heading, lateral, yaw rate) of the base, MPC divergences
+        const auto& state = environment.getSimulator().getState();
+        const double baseAxisZ = (state.baseOrientation * Eigen::Vector3d::UnitZ()).z();
+        const double tilt = std::acos(std::clamp(baseAxisZ, -1.0, 1.0));
+        history << "  " << state.time << " s: x " << state.basePosition.x() << " y "
+          << state.basePosition.y() << " z " << state.basePosition.z() << " tilt " << tilt * 180.0 / M_PI
+          << " v " << state.baseLinearVelocity.x() << " " << state.baseLinearVelocity.y() << " "
+          << state.baseAngularVelocity.z() << " contacts " << state.contacts.to_string().substr(
+            state.contacts.size() - definitions::END_EFFECTOR_NUMBER)
+          << " divergences " << environment.getMpcDivergences() << "\n";
+      }
+
+      // Last decisions before the end of the episode
+      if(environment.isTerminated())
+      {
+        ++results.falls;
+        ++results.layouts[layout].falls;
+        if(!lastChange.empty() && length - lastChangeDecision <= changeFallDecisions)
+        {
+          ++results.fallsAfterChange;
+          ++results.changes[lastChange].falls;
+        }
+
+        std::vector<std::string> lines;
+        std::istringstream stream(history.str());
+        for(std::string line; std::getline(stream, line);) lines.push_back(line);
+        std::ostringstream report;
+        report << "FALL " << environment.getStartPlace().name << ", decision " << length << ", command "
+          << environment.getCommand()[0] << " " << environment.getCommand()[1] << " " << environment.getCommand()[2]
+          << ": " << environment.getTerminationReason() << "\n";
+        for(size_t i = lines.size() > 12 ? lines.size() - 12 : 0; i < lines.size(); ++i) report << lines[i] << "\n";
+        std::cout << report.str() << std::flush;
+      }
+      ++results.episodes;
+      results.decisions += length;
+      ++results.terminations[environment.getStartPlace().name + ": "
+        + (environment.isTerminated() ? environment.getTerminationReason() : "time limit")];
+    }
+    return results;
+  }
+} // namespace
+
+int main(int argc, char** argv)
+{
+  try
+  {
+    const size_t environmentNumber = argc > 1 ? std::stoul(argv[1]) : 1;
+    const size_t episodes = argc > 2 ? std::stoul(argv[2]) : 20;
+    const std::string groups = argc > 3 ? argv[3] : "all";
+    const unsigned seed = argc > 4 ? static_cast<unsigned>(std::stoul(argv[4])) : 0;
+    const size_t phaseChangeDecisions = argc > 5 ? std::max<size_t>(1, std::stoul(argv[5])) : 1;
+    const bool randomGaits = ("," + groups + ",").find(",gaits,") != std::string::npos;
+    const auto randomElements = getRandomElements(groups);
+    if(randomElements.empty() && !randomGaits && groups != "none")
+    {
+      std::cerr << "Unknown action groups: " << groups << std::endl;
+      return 1;
+    }
+
+    auto settings = loadLeggedEnvironmentSettings(ENVIRONMENT_CONFIG_FILE, "legged_environment_settings", false);
+    if(argc > 6) settings.actionFilterFactor = std::stod(argv[6]);
+    checkLeggedEnvironmentSettings(settings);
+    legged_locomotion_controller::LocomotionController::Settings controllerSettings;
+    const std::string mpcConfigDirectory = argc > 7 ? argv[7] : std::string(MPC_CONFIG_DIRECTORY);
+    controllerSettings.taskFile = mpcConfigDirectory + "/task.info";
+    controllerSettings.modelFile = mpcConfigDirectory + "/legged_model.info";
+    controllerSettings.wbcFile = std::string(WBC_CONFIG_DIRECTORY) + "/legged_wbc.info";
+    controllerSettings.urdfFile = mpcConfigDirectory + "/meldog.urdf";
+    const legged_locomotion_controller::LocomotionController controller(controllerSettings);
+    const auto simulatorFactory = createMujocoSimulatorFactory(SCENE_FILE,
+      loadMujocoSimulatorSettings(SIMULATOR_CONFIG_FILE, "mujoco_simulator_settings", false),
+      controller.getJointNames(), controller.getEndEffectorNames());
+
+    Results results;
+    bool failed = false;
+    std::mutex mutex;
+    std::vector<std::thread> threads;
+    for(size_t i = 0; i < environmentNumber; ++i)
+    {
+      threads.emplace_back([&, i]()
+      {
+        try
+        {
+          LeggedEnvironment environment(settings, controllerSettings, simulatorFactory());
+          const Results part = runEpisodes(environment, episodes, randomElements, randomGaits, phaseChangeDecisions,
+            seed + static_cast<unsigned>(i));
+          const std::lock_guard<std::mutex> lock(mutex);
+          results.add(part);
+        }
+        catch(const std::exception& e)
+        {
+          const std::lock_guard<std::mutex> lock(mutex);
+          std::cerr << "Environment " << i << " error: " << e.what() << std::endl;
+          failed = true;
+        }
+      });
+    }
+    for(auto& thread: threads) thread.join();
+
+    const double decisions = std::max<double>(1.0, static_cast<double>(results.decisions));
+    std::cout << "\nRESULT random actions: " << groups << ", environments: " << environmentNumber
+      << ", episodes: " << results.episodes << ", decisions between phase changes: " << phaseChangeDecisions
+      << ", action filter factor: " << settings.actionFilterFactor
+      << "\nRESULT mean episode length: " << decisions / std::max<size_t>(1, results.episodes) << " of "
+      << maximumEpisodeLength << " decisions"
+      << "\nRESULT mean reward of a decision: " << results.reward / decisions
+      << "\nRESULT MPC divergences per 100 decisions: "
+      << 100.0 * static_cast<double>(results.mpcDivergences) / decisions;
+    for(const auto& [reason, number]: results.terminations)
+    {
+      std::cout << "\nRESULT " << number << " x " << reason;
+    }
+    size_t changeNumber = 0;
+    for(const auto& [name, counter]: results.changes) changeNumber += counter.number;
+    std::cout << "\nRESULT falls: " << results.falls << ", in " << changeFallDecisions
+      << " decisions after a change of the leg layout: " << results.fallsAfterChange
+      << "\nRESULT changes of the leg layout: " << changeNumber << ", falls after a change: "
+      << 100.0 * static_cast<double>(results.fallsAfterChange) / static_cast<double>(std::max<size_t>(1, changeNumber))
+      << " %";
+
+    // Leg layouts sorted by decisions, changes by falls (most frequent first)
+    std::vector<std::pair<std::string, Counter>> layouts(results.layouts.begin(), results.layouts.end());
+    std::sort(layouts.begin(), layouts.end(), [](const auto& lhs, const auto& rhs)
+    {
+      return lhs.second.number > rhs.second.number;
+    });
+    for(const auto& [name, counter]: layouts)
+    {
+      std::cout << "\nLAYOUT " << name << ": decisions " << counter.number << ", falls " << counter.falls
+        << " (" << 100.0 * static_cast<double>(counter.falls) / static_cast<double>(counter.number)
+        << " per 100 decisions)";
+    }
+    std::vector<std::pair<std::string, Counter>> changes(results.changes.begin(), results.changes.end());
+    std::sort(changes.begin(), changes.end(), [](const auto& lhs, const auto& rhs)
+    {
+      return lhs.second.falls > rhs.second.falls ||
+        (lhs.second.falls == rhs.second.falls && lhs.second.number > rhs.second.number);
+    });
+    for(size_t i = 0; i < std::min<size_t>(changes.size(), 20); ++i)
+    {
+      std::cout << "\nCHANGE " << changes[i].first << ": " << changes[i].second.number << " times, falls "
+        << changes[i].second.falls;
+    }
+    std::cout << std::endl;
+    return failed ? 1 : 0;
+  }
+  catch(const std::exception& e)
+  {
+    std::cerr << "Error: " << e.what() << std::endl;
+    return 1;
+  }
+}

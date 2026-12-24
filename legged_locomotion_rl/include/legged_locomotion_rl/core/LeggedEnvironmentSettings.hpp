@@ -34,8 +34,8 @@ namespace legged_locomotion_rl
     // (LocomotionController::getControlPeriod(), checked by the LeggedEnvironment)
     ocs2::scalar_t decisionPeriod = 0.1;
 
-    // Standing of the robot after reset before the first decision [s] (contacts settle), an integer number of
-    // controller (WBC) steps
+    // Standing of the robot on joint controllers (initial joint positions, no MPC and WBC) after reset before the
+    // first decision [s], an integer number of controller (WBC) steps
     ocs2::scalar_t settleDuration = 0.5;
 
     // Initial state: base height above the ground [m] and joint positions by joint names of the robot model [rad]
@@ -98,6 +98,11 @@ namespace legged_locomotion_rl
     ocs2::scalar_t torqueWeight = 0.0;
     ocs2::scalar_t actionRateWeight = 0.0;
     ocs2::scalar_t terminationPenalty = 0.0;
+
+    // Low-pass filter of actions in [0, 1): applied action = factor * previous applied action + (1 - factor) * action
+    // of the policy (not in the first decision of an episode), 0.0: no filter. Exploration of a policy with random
+    // actions in every decision (e.g. SAC) is smoother, it is a part of the controller (also on the robot)
+    ocs2::scalar_t actionFilterFactor = 0.0;
 
     // Penalty of every diverged MPC solution of a decision (not used by the controller, solved again in the next
     // controller step), not negative

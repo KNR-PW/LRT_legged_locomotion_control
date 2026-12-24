@@ -20,7 +20,8 @@
 /**
  * SAC training of the adaptive gait subsystem (RLtools).
  * Usage: train_sac [environment settings file] [MPC config directory] [WBC config directory]
- * (defaults: config/legged_environment.info of this package, configs of the ROS packages)
+ *   [MuJoCo simulator settings file] [MuJoCo scene file]
+ * (defaults: configs of this package, MPC and WBC configs of the ROS packages)
  */
 
 #include <rl_tools/operations/cpu_mux.h>
@@ -68,6 +69,11 @@ using TYPE_POLICY = rlt::numeric_types::Policy<T>;
 #include <rl_tools/rl/algorithms/sac/loop/core/operations_generic.h>
 #include <rl_tools/rl/loop/steps/evaluation/operations_generic.h>
 #include <rl_tools/rl/loop/steps/timing/operations_cpu.h>
+
+#ifdef MUJOCO_SIMULATOR
+#include <legged_locomotion_rl/mujoco/MujocoSimulator.hpp>
+#include <legged_locomotion_rl/mujoco/MujocoSimulatorSettings.hpp>
+#endif
 
 #include <exception>
 #include <iostream>
@@ -121,13 +127,26 @@ int main(int argc, char** argv)
   configuration.controllerSettings.wbcFile = wbcConfigDirectory + "/legged_wbc.info";
   configuration.controllerSettings.urdfFile = mpcConfigDirectory + "/meldog.urdf";
 
-  // TODO: simulator of Meldog (MuJoCo), e.g. configuration.simulatorFactory = []() {return ...;};
-  if(!configuration.simulatorFactory)
+#ifdef MUJOCO_SIMULATOR
+  const std::string simulatorFile = argc > 4 ? argv[4] : std::string(SIMULATOR_CONFIG_FILE);
+  const std::string sceneFile = argc > 5 ? argv[5] : std::string(SCENE_FILE);
+  try
   {
-    std::cerr << "Simulator of the robot is not implemented yet, set the simulator factory of the "
-      "environment configuration!" << std::endl;
+    // Joint and end effector order of the controller, scene and its terrain are shared by all environments
+    const legged_locomotion_controller::LocomotionController controller(configuration.controllerSettings);
+    configuration.simulatorFactory = legged_locomotion_rl::createMujocoSimulatorFactory(sceneFile,
+      legged_locomotion_rl::loadMujocoSimulatorSettings(simulatorFile), controller.getJointNames(),
+      controller.getEndEffectorNames());
+  }
+  catch(const std::exception& e)
+  {
+    std::cerr << "Error while creating the simulator: " << e.what() << std::endl;
     return 1;
   }
+#else
+  std::cerr << "Built without MuJoCo (MUJOCO_DIRECTORY), there is no simulator of the robot!" << std::endl;
+  return 1;
+#endif
 
   DEVICE device;
   LOOP_STATE ts;

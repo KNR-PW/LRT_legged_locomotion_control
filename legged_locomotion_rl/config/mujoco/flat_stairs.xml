@@ -1,0 +1,42 @@
+<!--
+  Scene of the training: flat ground and low stairs (up, platform, down). Rules of scenes (checked at loading):
+   - terrain geoms are in the world body and in group 2, robot geoms are not in group 2,
+   - start places of episodes are sites of the world body with names start_*, robot starts at the site position
+     with its x axis as the heading. Ground under the whole robot has to be flat and horizontal there,
+   - terrain is seen from above (height map), there can be no tunnels and overhangs.
+  Angles are in radians (compiler settings of meldog.xml).
+-->
+<mujoco model="meldog_flat_stairs">
+  <include file="meldog.xml"/>
+
+  <option timestep="0.001" integrator="implicitfast" cone="elliptic">
+    <!-- State is not reset silently when the simulation is unstable, the simulator reports an error -->
+    <flag autoreset="disable"/>
+  </option>
+
+  <default>
+    <default class="terrain">
+      <geom group="2" contype="1" conaffinity="0" condim="3" friction="0.8" rgba="0.6 0.6 0.6 1"/>
+    </default>
+  </default>
+
+  <worldbody>
+    <light pos="0 0 6" dir="0 0 -1" directional="true"/>
+
+    <geom name="ground" class="terrain" type="plane" size="20 20 0.1" rgba="0.45 0.5 0.45 1"/>
+
+    <!-- 5 steps up (0.04 m high, 0.3 m deep), platform, 5 steps down, 8 m wide -->
+    <geom name="step_up_1" class="terrain" type="box" size="0.15 4 0.02" pos="3.15 0 0.02"/>
+    <geom name="step_up_2" class="terrain" type="box" size="0.15 4 0.04" pos="3.45 0 0.04"/>
+    <geom name="step_up_3" class="terrain" type="box" size="0.15 4 0.06" pos="3.75 0 0.06"/>
+    <geom name="step_up_4" class="terrain" type="box" size="0.15 4 0.08" pos="4.05 0 0.08"/>
+    <geom name="platform" class="terrain" type="box" size="1.05 4 0.1" pos="5.25 0 0.1"/>
+    <geom name="step_down_1" class="terrain" type="box" size="0.15 4 0.08" pos="6.45 0 0.08"/>
+    <geom name="step_down_2" class="terrain" type="box" size="0.15 4 0.06" pos="6.75 0 0.06"/>
+    <geom name="step_down_3" class="terrain" type="box" size="0.15 4 0.04" pos="7.05 0 0.04"/>
+    <geom name="step_down_4" class="terrain" type="box" size="0.15 4 0.02" pos="7.35 0 0.02"/>
+
+    <site name="start_flat" pos="-3 0 0"/>
+    <site name="start_stairs" pos="1.8 0 0"/>
+  </worldbody>
+</mujoco>

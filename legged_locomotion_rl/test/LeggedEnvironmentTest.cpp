@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -141,6 +142,10 @@ TEST(LeggedEnvironmentSettingsTest, loader)
   EXPECT_THROW(loadLeggedEnvironmentSettings(writeSettingsFile(wrongRange), "legged_environment_settings", false),
     std::invalid_argument);
 
+  auto wrongFilter = settings;
+  wrongFilter.actionFilterFactor = 1.0;
+  EXPECT_THROW(checkLeggedEnvironmentSettings(wrongFilter), std::invalid_argument);
+
   auto wrongSwingPhase = settings;
   wrongSwingPhase.maximumSwingMidpointPhase = 1.0;
   EXPECT_THROW(checkLeggedEnvironmentSettings(wrongSwingPhase), std::invalid_argument);
@@ -230,6 +235,7 @@ TEST(LeggedEnvironmentTest, episode)
 {
   auto settings = loadLeggedEnvironmentSettings(ENVIRONMENT_CONFIG_FILE, "legged_environment_settings", false);
   settings.settleDuration = 0.1;
+  settings.actionFilterFactor = 0.0;
   const LocomotionController controller(createControllerSettings());
   auto simulatorPointer = createSimulator(controller);
   StandingSimulator& simulator = *simulatorPointer;
@@ -330,4 +336,72 @@ TEST(LeggedEnvironmentTest, episode)
   EXPECT_NEAR(environment.getController().getGaitParameters().steppingFrequency, 2.5, 1e-12);
   environment.observe(observation);
   EXPECT_DOUBLE_EQ(observation[Definitions::OBSERVATION_DIM - 1], 1.0);
+}
+
+// Gait of a policy changes in every decision, MPC has to work with all of them (also after many changes)
+TEST(LeggedEnvironmentTest, randomGaits)
+{
+  auto settings = loadLeggedEnvironmentSettings(ENVIRONMENT_CONFIG_FILE, "legged_environment_settings", false);
+  settings.settleDuration = 0.0;
+  const LocomotionController controller(createControllerSettings());
+  LeggedEnvironment environment(settings, createControllerSettings(), createSimulator(controller));
+
+  std::mt19937 generator(0);
+  const auto uniform = [&generator](scalar_t minimum, scalar_t maximum)
+  {
+    return std::uniform_real_distribution<scalar_t>(0.0, 1.0)(generator) * (maximum - minimum) + minimum;
+  };
+
+  LeggedEnvironment::Action action;
+  action.fill(0.0);
+  environment.reset(uniform);
+  for(size_t i = 0; i < 150; ++i)
+  {
+    // Robot does not move, so the MPC can diverge and end the episode
+    if(environment.isTerminated()) environment.reset(uniform);
+
+    action[Definitions::STEPPING_FREQUENCY_INDEX] = uniform(-1.0, 1.0);
+    action[Definitions::SWING_RATIO_INDEX] = uniform(-1.0, 1.0);
+    for(size_t j = 0; j < Definitions::PHASE_OFFSETS_DIM; ++j)
+    {
+      action[Definitions::PHASE_OFFSETS_INDEX + j] = uniform(-1.0, 1.0);
+    }
+    environment.step(action);
+    EXPECT_TRUE(std::isfinite(environment.getReward()));
+  }
+}
+
+// Applied action is filtered, the first decision of an episode is not
+TEST(LeggedEnvironmentTest, actionFilter)
+{
+  auto settings = loadLeggedEnvironmentSettings(ENVIRONMENT_CONFIG_FILE, "legged_environment_settings", false);
+  settings.settleDuration = 0.0;
+  settings.actionFilterFactor = 0.75;
+  const LocomotionController controller(createControllerSettings());
+  LeggedEnvironment environment(settings, createControllerSettings(), createSimulator(controller));
+  const auto midpoint = [](scalar_t minimum, scalar_t maximum) {return 0.5 * (minimum + maximum);};
+  const auto frequency = [&settings](scalar_t action)
+  {
+    return settings.minimumSteppingFrequency + 0.5 * (action + 1.0)
+      * (settings.maximumSteppingFrequency - settings.minimumSteppingFrequency);
+  };
+
+  LeggedEnvironment::Action action;
+  action.fill(0.0);
+  environment.reset(midpoint);
+  action[Definitions::STEPPING_FREQUENCY_INDEX] = -1.0;
+  environment.step(action);
+  EXPECT_NEAR(environment.getController().getGaitParameters().steppingFrequency, frequency(-1.0), 1e-12);
+
+  action[Definitions::STEPPING_FREQUENCY_INDEX] = 1.0;
+  environment.step(action);
+  EXPECT_NEAR(environment.getController().getGaitParameters().steppingFrequency, frequency(-0.5), 1e-12);
+  LeggedEnvironment::Observation observation;
+  environment.observe(observation);
+  EXPECT_NEAR(observation[Definitions::PREVIOUS_ACTION_INDEX + Definitions::STEPPING_FREQUENCY_INDEX], -0.5, 1e-12);
+
+  // New episode starts without the filter
+  environment.reset(midpoint);
+  environment.step(action);
+  EXPECT_NEAR(environment.getController().getGaitParameters().steppingFrequency, frequency(1.0), 1e-12);
 }

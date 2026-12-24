@@ -5,13 +5,14 @@ legged_environment_settings
   ; (WBC period: 1 / desiredFrequency of the WBC config, e.g. 0.1 s = 50 steps of 0.002 s)
   decisionPeriod              0.1
 
-  ; Standing after reset before the first decision [s] (contacts settle), an integer number of WBC steps
-  ; (e.g. 0.5 s = 250 steps of 0.002 s)
+  ; Standing on joint controllers (initial joint positions, no MPC and WBC) after reset before the first
+  ; decision [s], an integer number of WBC steps (e.g. 0.5 s = 250 steps of 0.002 s)
   settleDuration              0.5
 
   ; Initial state: base height above the ground [m], position of every joint of the robot model by its name [rad]
   ; with uniform noise [rad]
-  initialBaseHeight           0.4
+  ; Feet of Meldog touch the ground at 0.417 m without noise, it stands at about 0.40 m after settling
+  initialBaseHeight           0.43
   initialJointPositions
   {
     LFT_joint
@@ -20,11 +21,11 @@ legged_environment_settings
     }
     LFH_joint
     {
-      position -0.8
+      position -0.7
     }
     LFK_joint
     {
-      position 1.6
+      position 1.4
     }
     LRT_joint
     {
@@ -32,11 +33,11 @@ legged_environment_settings
     }
     LRH_joint
     {
-      position -0.8
+      position -0.7
     }
     LRK_joint
     {
-      position 1.6
+      position 1.4
     }
     RFT_joint
     {
@@ -44,11 +45,11 @@ legged_environment_settings
     }
     RFH_joint
     {
-      position -0.8
+      position -0.7
     }
     RFK_joint
     {
-      position 1.6
+      position 1.4
     }
     RRT_joint
     {
@@ -56,11 +57,11 @@ legged_environment_settings
     }
     RRH_joint
     {
-      position -0.8
+      position -0.7
     }
     RRK_joint
     {
-      position 1.6
+      position 1.4
     }
   }
   initialJointPositionNoise   0.05
@@ -91,10 +92,11 @@ legged_environment_settings
   minimumTangentialVelocityFactor 0.5
   maximumTangentialVelocityFactor 1.5
 
-  ; Action ranges of the virtual external wrench of every axis: force (about 0.3 of the robot weight) [N],
-  ; torque [Nm]
-  maximumForce                60.0
-  maximumTorque               10.0
+  ; Action ranges of the virtual external wrench of every axis: force (about 0.07 of the robot weight) [N],
+  ; torque [Nm]. With 60 N and 10 Nm random wrenches ended episodes after about 11 decisions
+  ; (random actions, before training)
+  maximumForce                15.0
+  maximumTorque               3.0
 
   ; Phase offsets in [-0.5, 0.5] are rounded to this step (gait planner starts a new phase at every change),
   ; 0.25: walk, trot, pace, bound and pronk patterns, 0.0: not rounded
@@ -120,6 +122,11 @@ legged_environment_settings
   torqueWeight                1.0e-4
   actionRateWeight            0.01
   terminationPenalty          10.0
+
+  ; Low-pass filter of actions in [0, 1): applied action = factor * previous applied action + (1 - factor) * action
+  ; of the policy (not in the first decision of an episode), 0.0: no filter. Random exploration (SAC) is smoother,
+  ; actions get to 0.9 of a new constant value in 3 decisions (0.3 s) for 0.5. Part of the controller, also on the robot
+  actionFilterFactor          0.5
 
   ; Penalty of every diverged MPC solution of a decision (MpcSolutionMonitor of the controller, the solution is
   ; not used and the MPC is solved again in the next WBC step)

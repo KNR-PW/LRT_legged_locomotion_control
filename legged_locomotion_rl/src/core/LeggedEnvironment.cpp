@@ -219,6 +219,7 @@ namespace legged_locomotion_rl
     terminationReason_.clear();
     reward_ = 0.0;
     previousAction_.fill(0.0);
+    firstDecision_ = true;
     jointTorques_.setZero();
     consecutiveMpcDivergences_ = 0;
 
@@ -245,14 +246,20 @@ namespace legged_locomotion_rl
 
     simulator_->reset(initialState);
 
+    // Robot lands and stands on joint controllers before the MPC and the WBC start: they need a standing robot,
+    // with feet above the ground (joint position noise) it could fall before the first decision
+    Simulator::JointCommand holdCommand;
+    holdCommand.jointTorques = vector_t::Zero(Definitions::JOINT_NUMBER);
+    holdCommand.jointPositions = initialState.jointPositions;
+    holdCommand.jointVelocities = vector_t::Zero(Definitions::JOINT_NUMBER);
+    for(size_t k = 0; k < settleSteps_ && !terminated_; ++k)
+    {
+      simulator_->step(holdCommand, controller_.getControlPeriod());
+      checkTermination();
+    }
+
     // Errors here are errors of settings (files, CppAD libraries), not of the episode
     controller_.reset(simulator_->getState(), std::unique_ptr<terrain_model::TerrainModel>(terrain.clone()));
-
-    // Controller stands until contacts settle, robot can fall already here (episode ends at once)
-    for(size_t k = 0; k < settleSteps_; ++k)
-    {
-      if(!controlStep()) break;
-    }
 
     command_ = {uniform(settings_.minimumHeadingVelocity, settings_.maximumHeadingVelocity),
       uniform(settings_.minimumLateralVelocity, settings_.maximumLateralVelocity),
@@ -286,7 +293,16 @@ namespace legged_locomotion_rl
       clippedAction[i] = std::isfinite(action[i]) ? std::clamp(action[i], -1.0, 1.0) : 0.0;
     }
 
-    applyAction(clippedAction);
+    // Filter starts from the first action of the episode
+    const scalar_t filterFactor = firstDecision_ ? 0.0 : settings_.actionFilterFactor;
+    Action appliedAction;
+    for(size_t i = 0; i < Definitions::ACTION_DIM; ++i)
+    {
+      appliedAction[i] = filterFactor * previousAction_[i] + (1.0 - filterFactor) * clippedAction[i];
+    }
+    firstDecision_ = false;
+
+    applyAction(appliedAction);
 
     rewardSum_ = 0.0;
     rewardSteps_ = 0;
@@ -299,7 +315,7 @@ namespace legged_locomotion_rl
     scalar_t actionRate = 0.0;
     for(size_t i = 0; i < Definitions::ACTION_DIM; ++i)
     {
-      const scalar_t change = clippedAction[i] - previousAction_[i];
+      const scalar_t change = appliedAction[i] - previousAction_[i];
       actionRate += change * change;
     }
 
@@ -308,7 +324,7 @@ namespace legged_locomotion_rl
       - settings_.mpcDivergencePenalty * static_cast<scalar_t>(mpcDivergences_)
       - (terminated_ ? settings_.terminationPenalty : 0.0);
 
-    previousAction_ = clippedAction;
+    previousAction_ = appliedAction;
   }
 
   /******************************************************************************************************/

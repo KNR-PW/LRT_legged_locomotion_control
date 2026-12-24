@@ -1,0 +1,78 @@
+; MuJoCo simulator of the learning environment (MujocoSimulator), every key is required
+mujoco_simulator_settings
+{
+  ; Joint controller of every joint: torque = WBC torque + positionGain * position error [Nm/rad]
+  ; + velocityGain * velocity error [Nms/rad], limited to the torque limit of the robot model.
+  ; Values of the joint_controller of the robot (meldog_joint_controllers.yaml)
+  jointGains
+  {
+    LFT_joint
+    {
+      positionGain 80.0
+      velocityGain 2.5
+    }
+    LFH_joint
+    {
+      positionGain 110.0
+      velocityGain 3.5
+    }
+    LFK_joint
+    {
+      positionGain 130.0
+      velocityGain 4.5
+    }
+    RFT_joint
+    {
+      positionGain 80.0
+      velocityGain 2.5
+    }
+    RFH_joint
+    {
+      positionGain 110.0
+      velocityGain 3.5
+    }
+    RFK_joint
+    {
+      positionGain 130.0
+      velocityGain 4.5
+    }
+    LRT_joint
+    {
+      positionGain 80.0
+      velocityGain 2.5
+    }
+    LRH_joint
+    {
+      positionGain 110.0
+      velocityGain 3.5
+    }
+    LRK_joint
+    {
+      positionGain 130.0
+      velocityGain 4.5
+    }
+    RRT_joint
+    {
+      positionGain 80.0
+      velocityGain 2.5
+    }
+    RRH_joint
+    {
+      positionGain 110.0
+      velocityGain 3.5
+    }
+    RRK_joint
+    {
+      positionGain 130.0
+      velocityGain 4.5
+    }
+  }
+
+  ; Contact sensors: end effector is in contact when its normal force is greater [N]
+  contactForceThreshold       1.0
+
+  ; Height map of the terrain for the MPC: size of cells [m], margin around all terrain geoms and start places [m]
+  ; (outside of the map the MPC takes flat ground with the height of the map edge)
+  terrainMapResolution        0.03
+  terrainMapMargin            1.0
+}
