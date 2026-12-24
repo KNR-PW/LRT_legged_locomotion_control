@@ -75,4 +75,34 @@ mujoco_simulator_settings
   ; (outside of the map the MPC takes flat ground with the height of the map edge)
   terrainMapResolution        0.03
   terrainMapMargin            1.0
+
+  ; Domain randomization at every episode start (the MPC and the WBC keep the nominal model): values are uniform
+  ; in their ranges from the nominal model of the scene, independently for every body, geom and joint. A
+  ; deterministic reset (midpoints of the ranges) gives the nominal model only for ranges symmetric around it
+  randomization
+  {
+    ; Base (body with the free joint): scale of mass and inertia (e.g. payload), center of mass offset in every axis
+    ; of the body frame [m]. Meldog trunk: 10 kg of 21.4 kg
+    minimumBaseMassScale        0.85
+    maximumBaseMassScale        1.25
+    maximumBaseComOffset        0.03
+
+    ; Other bodies of the robot (links), as the base
+    minimumLinkMassScale        0.9
+    maximumLinkMassScale        1.1
+    maximumLinkComOffset        0.01
+
+    ; Sliding friction of every geom (robot and terrain), nominal 0.8 (the MPC and the WBC use 0.5)
+    minimumFrictionScale        0.7
+    maximumFrictionScale        1.25
+
+    ; Every joint: motor strength (scale of the joint controller torque and of its limits), damping and dry
+    ; friction (frictionloss) of the joint
+    minimumMotorStrengthScale   0.9
+    maximumMotorStrengthScale   1.1
+    minimumJointDampingScale    0.5
+    maximumJointDampingScale    2.0
+    minimumJointFrictionScale   0.5
+    maximumJointFrictionScale   2.0
+  }
 }

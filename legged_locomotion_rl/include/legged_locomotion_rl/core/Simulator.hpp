@@ -49,6 +49,9 @@ namespace legged_locomotion_rl
     ocs2::scalar_t yaw = 0.0;
   };
 
+  /** Uniform random number in [minimum, maximum] (e.g. the midpoint of the range for deterministic values) */
+  using UniformDistribution = std::function<ocs2::scalar_t(ocs2::scalar_t minimum, ocs2::scalar_t maximum)>;
+
   /**
    * Robot simulator used by the learning environment (e.g. MuJoCo). The state and the command use the joint and
    * end effector order of the LocomotionController (checked by the environment with the names).
@@ -59,6 +62,7 @@ namespace legged_locomotion_rl
 
       using RobotState = legged_locomotion_controller::LocomotionController::Observation;
       using JointCommand = legged_locomotion_controller::LocomotionController::Command;
+      using vector3_t = legged_locomotion_controller::vector3_t;
 
       virtual ~Simulator() = default;
 
@@ -79,10 +83,24 @@ namespace legged_locomotion_rl
       virtual const std::vector<StartPlace>& getStartPlaces() const = 0;
 
       /**
+       * Samples new physical parameters of the simulated robot and terrain from the nominal ones (domain
+       * randomization with ranges of the simulator settings), they are used until the next call. The controller
+       * keeps its nominal model. Call it before reset().
+       * @param [in] uniform: random numbers, midpoints of the ranges for deterministic parameters
+       */
+      virtual void randomize(const UniformDistribution& uniform) = 0;
+
+      /**
        * Puts the robot in the state: time, base pose and velocity (base frame), joint positions and velocities.
-       * Contacts of the state are not used, they are computed by the simulator.
+       * Contacts of the state are not used, they are computed by the simulator. External force is zero after it.
        */
       virtual void reset(const RobotState& state) = 0;
+
+      /**
+       * External force acting at the center of mass of the base in the world frame [N] (e.g. a push), it acts in
+       * every step until it is changed or the robot is reset
+       */
+      virtual void setBaseExternalForce(const vector3_t& force) = 0;
 
       /**
        * Applies the joint command for the duration with the joint controller of the robot (joint torques and

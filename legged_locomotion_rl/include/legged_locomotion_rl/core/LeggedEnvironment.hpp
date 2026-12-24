@@ -44,6 +44,11 @@ namespace legged_locomotion_rl
    * Terrain and start places of episodes come from the simulator, the MPC and the observation use the same
    * terrain. Base heights (initial, observed, minimum) are above the smoothed ground under the base.
    *
+   * Robustness: physical parameters of the simulated robot and terrain are randomized at every reset (simulator
+   * settings, the controller keeps its nominal model), the velocity command changes during the episode (also to
+   * zero), the base is pushed (short and long pushes) and the observation is noisy (the controller gets the
+   * exact simulator state).
+   *
    * Joints and end effectors are in the order of the controller (robot model of the MPC: joints of the URDF,
    * end effectors of endEffectorThreeDofNames, then endEffectorSixDofNames), every element of the action and the
    * observation has a name with the joint or end effector name (getActionNames(), getObservationNames()).
@@ -54,7 +59,7 @@ namespace legged_locomotion_rl
    *  factor at the midpoint, then virtual external wrench (force, torque) acting at the base frame origin in the
    *  base frame
    *
-   * Observation (scaled by the settings, Definitions::OBSERVATION_DIM):
+   * Observation (with noise of the settings, scaled by the settings, Definitions::OBSERVATION_DIM):
    *  commanded base linear velocity (3) and angular velocity (3) in the base frame, measured base linear velocity
    *  (3) and angular velocity (3) in the base frame, gravity unit vector in the base frame (3), base height (1),
    *  joint positions, velocities and torques, per end effector: planned contact flag, measured contact flag,
@@ -80,7 +85,7 @@ namespace legged_locomotion_rl
       using Observation = std::array<ocs2::scalar_t, Definitions::OBSERVATION_DIM>;
 
       // Uniform random number in [minimum, maximum]
-      using UniformDistribution = std::function<ocs2::scalar_t(ocs2::scalar_t minimum, ocs2::scalar_t maximum)>;
+      using UniformDistribution = legged_locomotion_rl::UniformDistribution;
 
       using Settings = LeggedEnvironmentSettings;
 
@@ -96,21 +101,23 @@ namespace legged_locomotion_rl
         controllerSettings, std::unique_ptr<Simulator> simulator);
 
       /**
-       * New episode: robot is put in the initial state (with noise) in a random start place and stands on joint
-       * controllers for settleDuration, then the controller is reset (MPC is created, slow) and a new velocity
-       * command is sampled.
+       * New episode: physical parameters of the simulator are randomized, robot is put in the initial state (with
+       * noise) in a random start place and stands on joint controllers for settleDuration, then the controller is
+       * reset (MPC is created, slow), a new velocity command is sampled and the first push is planned.
        * @param [in] uniform: random numbers, e.g. the midpoint of the range for a deterministic reset
        */
       void reset(const UniformDistribution& uniform);
 
       /**
        * One decision of the policy: action is applied, controller and simulator run for decisionPeriod
-       * (until termination). Reward and termination are stored.
+       * (until termination) with pushes. Reward and termination are stored, then the velocity command changes
+       * (if its duration ended) and the observation is updated.
        * @param [in] action: action in [-1, 1] (clipped)
+       * @param [in] uniform: random numbers of pushes, commands and observation noise
        */
-      void step(const Action& action);
+      void step(const Action& action, const UniformDistribution& uniform);
 
-      /** Observation of the current state */
+      /** Observation after the last reset or step (its noise does not change until the next one) */
       void observe(Observation& observation) const;
 
       /** Reward of the last step */
@@ -140,8 +147,11 @@ namespace legged_locomotion_rl
       /** Start place of the episode */
       const StartPlace& getStartPlace() const { return simulator_->getStartPlaces()[startPlaceIndex_]; }
 
-      /** Base velocity command of the episode: heading, lateral, yaw rate */
+      /** Current base velocity command: heading, lateral, yaw rate */
       const std::array<ocs2::scalar_t, 3>& getCommand() const { return command_; }
+
+      /** Current push force at the center of mass of the base in the world frame [N] (zero without a push) */
+      const legged_locomotion_controller::vector3_t& getPushForce() const { return pushForce_; }
 
       const Settings& getSettings() const { return settings_; }
 
@@ -154,8 +164,18 @@ namespace legged_locomotion_rl
       // Sets the gait and the virtual wrench of the action
       void applyAction(const Action& action);
 
-      // One controller and simulator step, adds the reward terms of the measured state, false if terminated
-      bool controlStep();
+      // New velocity command and its duration in decisions, given to the controller
+      void sampleCommand(const UniformDistribution& uniform);
+
+      // Starts and ends pushes at the current simulator time
+      void updatePush(const UniformDistribution& uniform);
+
+      // Observation of the current state with noise
+      void updateObservation(const UniformDistribution& uniform);
+
+      // One controller and simulator step (with pushes), adds the reward terms of the measured state, false if
+      // terminated
+      bool controlStep(const UniformDistribution& uniform);
 
       // Checks termination of the simulator state, sets the reason
       bool checkTermination();
@@ -181,6 +201,17 @@ namespace legged_locomotion_rl
       ObservationNames observationNames_;
 
       std::array<ocs2::scalar_t, 3> command_ = {0.0, 0.0, 0.0};
+      // Decisions left until a new command
+      size_t commandDecisions_ = 0;
+
+      // Push: force of the current push (zero between pushes), end of the current push, start of the next one
+      // (simulator time) [s]
+      legged_locomotion_controller::vector3_t pushForce_ = legged_locomotion_controller::vector3_t::Zero();
+      bool pushActive_ = false;
+      ocs2::scalar_t pushEndTime_ = 0.0;
+      ocs2::scalar_t nextPushTime_ = 0.0;
+
+      Observation observation_;
       // Applied (filtered) action of the last decision
       Action previousAction_;
       bool firstDecision_ = true;

@@ -90,6 +90,28 @@ TEST(MujocoSimulatorSettingsTest, loader)
   auto wrongResolution = settings;
   wrongResolution.terrainMapResolution = 0.0;
   EXPECT_THROW(checkMujocoSimulatorSettings(wrongResolution), std::invalid_argument);
+
+  // Randomization: keys of the block are required, scales are positive
+  EXPECT_DOUBLE_EQ(settings.randomization.minimumBaseMassScale, 0.85);
+  EXPECT_DOUBLE_EQ(settings.randomization.maximumJointFrictionScale, 2.0);
+  auto wrongScale = settings;
+  wrongScale.randomization.minimumFrictionScale = 0.0;
+  EXPECT_THROW(checkMujocoSimulatorSettings(wrongScale), std::invalid_argument);
+  auto wrongRange = settings;
+  wrongRange.randomization.minimumMotorStrengthScale = 1.5;
+  EXPECT_THROW(checkMujocoSimulatorSettings(wrongRange), std::invalid_argument);
+  auto negativeOffset = settings;
+  negativeOffset.randomization.maximumLinkComOffset = -0.01;
+  EXPECT_THROW(checkMujocoSimulatorSettings(negativeOffset), std::invalid_argument);
+
+  std::ifstream file(SIMULATOR_CONFIG_FILE);
+  std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  const size_t keyPosition = content.find("    maximumJointDampingScale");
+  ASSERT_NE(keyPosition, std::string::npos);
+  content.erase(keyPosition, content.find('\n', keyPosition) - keyPosition);
+  const std::string path = (std::filesystem::temp_directory_path() / "mujoco_simulator_test.info").string();
+  std::ofstream(path) << content;
+  EXPECT_THROW(loadMujocoSimulatorSettings(path, "mujoco_simulator_settings", false), std::invalid_argument);
 }
 
 TEST(MujocoSceneTest, terrainAndStartPlaces)
@@ -250,4 +272,152 @@ TEST(MujocoSimulatorTest, contactsAndTorques)
   EXPECT_NEAR(torques(8), -34.895, 1e-9);
   EXPECT_GT(simulator->getState().jointVelocities(5), 0.0);
   EXPECT_LT(simulator->getState().jointVelocities(8), 0.0);
+}
+
+// Every body of the robot, every geom and joint get their own values from the nominal model of the scene
+TEST(MujocoSimulatorTest, randomization)
+{
+  const auto settings = loadSettings();
+  const auto& randomization = settings.randomization;
+  const auto simulator = createSimulator(settings);
+  const MujocoScene scene(SCENE_FILE);
+  const mjModel& nominal = scene.getModel();
+  const int base = mj_name2id(&nominal, mjOBJ_BODY, "trunk_link");
+  const int link = mj_name2id(&nominal, mjOBJ_BODY, "RRLL_link");
+  const int knee = mj_name2id(&nominal, mjOBJ_JOINT, "RRK_joint");
+  const int kneeDof = nominal.jnt_dofadr[knee];
+  const int foot = mj_name2id(&nominal, mjOBJ_GEOM, "RRF_link");
+  const int ground = mj_name2id(&nominal, mjOBJ_GEOM, "ground");
+  ASSERT_GE(base, 0);
+  ASSERT_GE(link, 0);
+
+  // Minimum of every range
+  const auto minimum = [](scalar_t minimumValue, scalar_t) {return minimumValue;};
+  simulator->randomize(minimum);
+  const mjModel& model = simulator->getModel();
+
+  scalar_t expectedMass = 0.0;
+  for(int body = 1; body < nominal.nbody; ++body)
+  {
+    expectedMass += nominal.body_mass[body] * (body == base ? randomization.minimumBaseMassScale :
+      randomization.minimumLinkMassScale);
+  }
+  EXPECT_NEAR(mj_getTotalmass(&model), expectedMass, 1e-9);
+  EXPECT_NEAR(model.body_mass[base], randomization.minimumBaseMassScale * nominal.body_mass[base], 1e-12);
+  EXPECT_NEAR(model.body_inertia[3 * link + 1], randomization.minimumLinkMassScale
+    * nominal.body_inertia[3 * link + 1], 1e-12);
+  EXPECT_NEAR(model.body_ipos[3 * base], nominal.body_ipos[3 * base] - randomization.maximumBaseComOffset, 1e-12);
+  EXPECT_NEAR(model.body_ipos[3 * link + 2], nominal.body_ipos[3 * link + 2] - randomization.maximumLinkComOffset,
+    1e-12);
+  EXPECT_NEAR(model.geom_friction[3 * foot], randomization.minimumFrictionScale * nominal.geom_friction[3 * foot],
+    1e-12);
+  EXPECT_NEAR(model.geom_friction[3 * ground], randomization.minimumFrictionScale
+    * nominal.geom_friction[3 * ground], 1e-12);
+  EXPECT_NEAR(model.dof_damping[kneeDof], randomization.minimumJointDampingScale * nominal.dof_damping[kneeDof],
+    1e-12);
+  EXPECT_NEAR(model.dof_frictionloss[kneeDof], randomization.minimumJointFrictionScale
+    * nominal.dof_frictionloss[kneeDof], 1e-12);
+  for(const scalar_t strength: simulator->getMotorStrengths())
+  {
+    EXPECT_DOUBLE_EQ(strength, randomization.minimumMotorStrengthScale);
+  }
+
+  // Values are not accumulated, scene and other simulators keep the nominal model
+  simulator->randomize(minimum);
+  EXPECT_NEAR(mj_getTotalmass(&model), expectedMass, 1e-9);
+  EXPECT_NEAR(mj_getTotalmass(&nominal), 21.386, 1e-6);
+  EXPECT_NEAR(mj_getTotalmass(&createSimulator(settings)->getModel()), 21.386, 1e-6);
+
+  // Ranges symmetric around the nominal model: midpoints give it
+  auto symmetric = settings;
+  symmetric.randomization.minimumBaseMassScale = 0.8;
+  symmetric.randomization.maximumBaseMassScale = 1.2;
+  symmetric.randomization.minimumLinkMassScale = 0.9;
+  symmetric.randomization.maximumLinkMassScale = 1.1;
+  const auto symmetricSimulator = createSimulator(symmetric);
+  symmetricSimulator->randomize([](scalar_t minimumValue, scalar_t maximumValue)
+  {
+    return 0.5 * (minimumValue + maximumValue);
+  });
+  EXPECT_NEAR(mj_getTotalmass(&symmetricSimulator->getModel()), 21.386, 1e-6);
+  EXPECT_NEAR(symmetricSimulator->getModel().body_ipos[3 * base], nominal.body_ipos[3 * base], 1e-12);
+
+  // Motor strength scales the torque of the joint controller and its limits
+  const auto state = createState(1.0);
+  auto command = createCommand(state);
+  command.jointTorques(0) = 3.0;
+  command.jointTorques(5) = 100.0;
+  simulator->reset(state);
+  simulator->step(command, 0.001);
+  EXPECT_NEAR(simulator->getAppliedJointTorques()(0), randomization.minimumMotorStrengthScale * 3.0, 1e-9);
+  EXPECT_NEAR(simulator->getAppliedJointTorques()(5), randomization.minimumMotorStrengthScale * 34.895, 1e-9);
+}
+
+// Force at the center of mass of the base changes the momentum of the robot in the air, reset removes it
+TEST(MujocoSimulatorTest, baseExternalForce)
+{
+  const auto simulator = createSimulator();
+  const auto state = createState(2.0);
+  const auto command = createCommand(state);
+  simulator->reset(state);
+  EXPECT_THROW(simulator->setBaseExternalForce(vector3_t(std::nan(""), 0.0, 0.0)), std::invalid_argument);
+
+  // Velocity of the center of mass of the whole robot (subtree of the base)
+  const mjModel& model = simulator->getModel();
+  const int base = mj_name2id(&model, mjOBJ_BODY, "trunk_link");
+  const auto getCenterOfMassVelocity = [&]()
+  {
+    std::unique_ptr<mjData, MujocoDataDeleter> data(mj_copyData(nullptr, &model, &simulator->getData()));
+    mj_forward(&model, data.get());
+    mj_subtreeVel(&model, data.get());
+    return vector3_t(data->subtree_linvel[3 * base], data->subtree_linvel[3 * base + 1],
+      data->subtree_linvel[3 * base + 2]);
+  };
+
+  // Momentum of the robot grows by force * time (no contacts)
+  const scalar_t force = 50.0;
+  simulator->setBaseExternalForce(vector3_t(0.0, force, 0.0));
+  EXPECT_EQ(simulator->getBaseExternalForce(), vector3_t(0.0, force, 0.0));
+  for(size_t i = 0; i < 50; ++i) simulator->step(command, controlPeriod);
+  const scalar_t mass = mj_getTotalmass(&model);
+  EXPECT_NEAR(getCenterOfMassVelocity().y(), force * 0.1 / mass, 1e-6);
+  EXPECT_NEAR(getCenterOfMassVelocity().x(), 0.0, 1e-6);
+
+  simulator->reset(state);
+  EXPECT_EQ(simulator->getBaseExternalForce(), vector3_t::Zero());
+  for(size_t i = 0; i < 50; ++i) simulator->step(command, controlPeriod);
+  EXPECT_NEAR(getCenterOfMassVelocity().y(), 0.0, 1e-6);
+}
+
+// Training scene (scripts/generate_terrain_scene.py): ground under the robot is flat at every start place and the
+// robot stands there on its joint controllers
+TEST(MujocoSceneTest, trainingScene)
+{
+  const auto scene = std::make_shared<const MujocoScene>(TRAINING_SCENE_FILE);
+  ASSERT_FALSE(scene->getStartPlaces().empty());
+  const auto terrain = std::make_shared<const terrain_model::PlanarTerrainModel>(
+    terrain_model::TerrainPlane(terrain_model::vector3_t::Zero(), terrain_model::matrix3_t::Identity()));
+  MujocoSimulator simulator(scene, terrain, loadSettings(), jointNames, endEffectorNames);
+
+  for(const auto& place: scene->getStartPlaces())
+  {
+    // Feet of the standing robot are less than 0.4 m from the base in x and y
+    const scalar_t groundHeight = scene->getTerrainHeight(place.x, place.y);
+    for(scalar_t dx = -0.5; dx <= 0.5; dx += 0.05)
+    {
+      for(scalar_t dy = -0.5; dy <= 0.5; dy += 0.05)
+      {
+        ASSERT_NEAR(scene->getTerrainHeight(place.x + dx, place.y + dy), groundHeight, 1e-9) << place.name;
+      }
+    }
+
+    auto state = createState(groundHeight + 0.385);
+    state.basePosition.x() = place.x;
+    state.basePosition.y() = place.y;
+    simulator.reset(state);
+    for(size_t i = 0; i < 1000; ++i) simulator.step(createCommand(state), controlPeriod);
+    EXPECT_EQ(simulator.getState().contacts.to_ulong(), 0b1111u) << place.name;
+    EXPECT_GT(simulator.getState().basePosition.z() - groundHeight, 0.33) << place.name;
+    EXPECT_LT(simulator.getState().baseLinearVelocity.norm(), 0.01) << place.name;
+  }
 }

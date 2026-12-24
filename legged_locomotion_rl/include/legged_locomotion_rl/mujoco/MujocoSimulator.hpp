@@ -32,10 +32,16 @@ namespace legged_locomotion_rl
 {
   /**
    * MuJoCo simulator of the robot. Base is the body with the only free joint of the scene, joints are found by
-   * names, end effectors are geoms with the names of end effectors.
+   * names, end effectors are geoms with the names of end effectors. Bodies of the robot are the base and all
+   * bodies below it, other geoms are the terrain.
    *
    * Joint command is constant during step(), as the joint controller of the robot gets it. Joint torques (command
-   * and feedback) are computed in every physics step and limited to the limits of the model (actuatorfrcrange).
+   * and feedback) are computed in every physics step, limited to the limits of the model (actuatorfrcrange) and
+   * scaled by the motor strength of the joint.
+   *
+   * Every simulator has its own copy of the scene model, randomize() changes it (masses, inertias and centers of
+   * mass of the robot bodies, friction of all geoms, damping and dry friction of the joints, motor strengths),
+   * always from the nominal values of the scene.
    */
   class MujocoSimulator: public Simulator
   {
@@ -62,7 +68,11 @@ namespace legged_locomotion_rl
 
       const std::vector<StartPlace>& getStartPlaces() const override { return scene_->getStartPlaces(); }
 
+      void randomize(const UniformDistribution& uniform) override;
+
       void reset(const RobotState& state) override;
+
+      void setBaseExternalForce(const vector3_t& force) override;
 
       /** Throws when the simulation is unstable or the duration is not a multiple of the physics time step */
       void step(const JointCommand& command, ocs2::scalar_t duration) override;
@@ -72,8 +82,17 @@ namespace legged_locomotion_rl
       /** Joint torques of the last physics step (after limits) [Nm] */
       const ocs2::vector_t& getAppliedJointTorques() const { return appliedTorques_; }
 
+      /** MuJoCo model of the simulator (randomized), e.g. for visualization */
+      const mjModel& getModel() const { return *model_; }
+
       /** MuJoCo data, e.g. for visualization */
       const mjData& getData() const { return *data_; }
+
+      /** External force at the center of mass of the base in the world frame [N] */
+      const vector3_t& getBaseExternalForce() const { return baseExternalForce_; }
+
+      /** Motor strengths of the joints (scales of their torques) in the joint order of the simulator */
+      const std::vector<ocs2::scalar_t>& getMotorStrengths() const { return motorStrengths_; }
 
     private:
 
@@ -95,14 +114,22 @@ namespace legged_locomotion_rl
       const std::vector<std::string> jointNames_;
       const std::vector<std::string> endEffectorNames_;
       const ocs2::scalar_t contactForceThreshold_;
+      const MujocoSimulatorSettings::Randomization randomization_;
 
+      // Copy of the scene model, randomized
+      std::unique_ptr<mjModel, MujocoModelDeleter> model_;
       std::unique_ptr<mjData, MujocoDataDeleter> data_;
 
-      // Indices of the free joint of the base
+      // Indices of the free joint of the base and the base body
       int basePositionIndex_ = 0;
       int baseVelocityIndex_ = 0;
+      int baseBody_ = 0;
 
       std::vector<Joint> joints_;
+      std::vector<ocs2::scalar_t> motorStrengths_;
+
+      // External force at the center of mass of the base in the world frame
+      vector3_t baseExternalForce_ = vector3_t::Zero();
 
       // End effector of every geom, -1: geom is not an end effector
       std::vector<int> endEffectorOfGeom_;

@@ -220,7 +220,8 @@ namespace rl_tools
     {
       environmentAction[i] = static_cast<ocs2::scalar_t>(get(action, 0, i));
     }
-    environment.step(environmentAction);
+    // Pushes, command changes and observation noise of the step
+    environment.step(environmentAction, rl::environments::legged_locomotion::uniformDistribution(device, rng));
 
     next_state.step = state.step + 1;
     return static_cast<typename SPEC::T>(environment.getSettings().decisionPeriod);

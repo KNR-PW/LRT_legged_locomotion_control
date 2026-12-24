@@ -42,6 +42,9 @@ endif()
 set(MPC_CONFIG_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../legged_locomotion_mpc_ros2/config")
 set(WBC_CONFIG_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../legged_whole_body_control_ros2/config")
 
+# Scene of the training (scripts/generate_terrain_scene.py), the small scene flat_stairs.xml is used by tests
+set(TRAINING_SCENE_FILE "${CMAKE_CURRENT_SOURCE_DIR}/config/mujoco/terrain_grid.xml")
+
 ###########
 ## Build ##
 ###########
@@ -103,7 +106,7 @@ if(MUJOCO_FOUND)
   target_compile_definitions(train_sac PRIVATE
     MUJOCO_SIMULATOR
     SIMULATOR_CONFIG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/mujoco_simulator.info"
-    SCENE_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/mujoco/flat_stairs.xml"
+    SCENE_FILE="${TRAINING_SCENE_FILE}"
   )
 
   # Episodes with random actions, without a learned policy
@@ -114,7 +117,7 @@ if(MUJOCO_FOUND)
   target_compile_definitions(evaluate_random_actions PRIVATE
     ENVIRONMENT_CONFIG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/legged_environment.info"
     SIMULATOR_CONFIG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/mujoco_simulator.info"
-    SCENE_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/mujoco/flat_stairs.xml"
+    SCENE_FILE="${TRAINING_SCENE_FILE}"
     MPC_CONFIG_DIRECTORY="${MPC_CONFIG_DIRECTORY}"
     WBC_CONFIG_DIRECTORY="${WBC_CONFIG_DIRECTORY}"
   )
@@ -186,6 +189,7 @@ if(BUILD_TESTING)
         ENVIRONMENT_CONFIG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/legged_environment.info"
         SIMULATOR_CONFIG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/mujoco_simulator.info"
         SCENE_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/mujoco/flat_stairs.xml"
+        TRAINING_SCENE_FILE="${TRAINING_SCENE_FILE}"
         MPC_CONFIG_DIRECTORY="${MPC_CONFIG_DIRECTORY}"
         WBC_CONFIG_DIRECTORY="${WBC_CONFIG_DIRECTORY}"
       )

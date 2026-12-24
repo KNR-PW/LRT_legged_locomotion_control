@@ -46,6 +46,39 @@ namespace legged_locomotion_rl
     // Height map of the terrain: size of cells [m], margin around all terrain geoms and start places [m]
     ocs2::scalar_t terrainMapResolution = 0.0;
     ocs2::scalar_t terrainMapMargin = 0.0;
+
+    /**
+     * Domain randomization: every value is sampled uniformly in its range from the nominal model of the scene
+     * (independently for every body, geom and joint), scales are positive
+     */
+    struct Randomization
+    {
+      // Base (body with the free joint): mass and inertia scale, offset of the center of mass in every axis of
+      // the body frame in [-maximumBaseComOffset, maximumBaseComOffset] [m]
+      ocs2::scalar_t minimumBaseMassScale = 1.0;
+      ocs2::scalar_t maximumBaseMassScale = 1.0;
+      ocs2::scalar_t maximumBaseComOffset = 0.0;
+
+      // Other bodies of the robot (links), as the base
+      ocs2::scalar_t minimumLinkMassScale = 1.0;
+      ocs2::scalar_t maximumLinkMassScale = 1.0;
+      ocs2::scalar_t maximumLinkComOffset = 0.0;
+
+      // Sliding friction scale of every geom (robot and terrain, contact friction is the maximum of both geoms)
+      ocs2::scalar_t minimumFrictionScale = 1.0;
+      ocs2::scalar_t maximumFrictionScale = 1.0;
+
+      // Every joint: motor strength (scale of the torque of the joint controller and of its limits), damping
+      // and dry friction (frictionloss) scales
+      ocs2::scalar_t minimumMotorStrengthScale = 1.0;
+      ocs2::scalar_t maximumMotorStrengthScale = 1.0;
+      ocs2::scalar_t minimumJointDampingScale = 1.0;
+      ocs2::scalar_t maximumJointDampingScale = 1.0;
+      ocs2::scalar_t minimumJointFrictionScale = 1.0;
+      ocs2::scalar_t maximumJointFrictionScale = 1.0;
+    };
+
+    Randomization randomization;
   };
 
   /**

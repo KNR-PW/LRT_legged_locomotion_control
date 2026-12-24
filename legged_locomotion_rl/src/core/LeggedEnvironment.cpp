@@ -207,6 +207,7 @@ namespace legged_locomotion_rl
     settleSteps_ = getStepNumber(settings_.settleDuration, controlPeriod, "Settle duration");
 
     previousAction_.fill(0.0);
+    observation_.fill(0.0);
     jointTorques_ = vector_t::Zero(Definitions::JOINT_NUMBER);
   }
 
@@ -244,6 +245,8 @@ namespace legged_locomotion_rl
         + uniform(-settings_.initialJointPositionNoise, settings_.initialJointPositionNoise);
     }
 
+    // New physical parameters of the simulated robot and terrain for the episode
+    simulator_->randomize(uniform);
     simulator_->reset(initialState);
 
     // Robot lands and stands on joint controllers before the MPC and the WBC start: they need a standing robot,
@@ -261,24 +264,26 @@ namespace legged_locomotion_rl
     // Errors here are errors of settings (files, CppAD libraries), not of the episode
     controller_.reset(simulator_->getState(), std::unique_ptr<terrain_model::TerrainModel>(terrain.clone()));
 
-    command_ = {uniform(settings_.minimumHeadingVelocity, settings_.maximumHeadingVelocity),
-      uniform(settings_.minimumLateralVelocity, settings_.maximumLateralVelocity),
-      uniform(settings_.minimumYawRate, settings_.maximumYawRate)};
+    sampleCommand(uniform);
 
-    if(!terminated_)
-    {
-      controller_.setCommand(command_[0], command_[1], 0.0, command_[2]);
-    }
+    // First push after the time between pushes from the first decision
+    pushForce_.setZero();
+    pushActive_ = false;
+    pushEndTime_ = 0.0;
+    nextPushTime_ = simulator_->getState().time
+      + uniform(settings_.minimumTimeBetweenPushes, settings_.maximumTimeBetweenPushes);
 
     rewardSum_ = 0.0;
     rewardSteps_ = 0;
     mpcDivergences_ = 0;
+
+    updateObservation(uniform);
   }
 
   /******************************************************************************************************/
   /******************************************************************************************************/
   /******************************************************************************************************/
-  void LeggedEnvironment::step(const Action& action)
+  void LeggedEnvironment::step(const Action& action, const UniformDistribution& uniform)
   {
     // Episode already ended (e.g. robot fell while standing after reset)
     if(terminated_)
@@ -309,7 +314,7 @@ namespace legged_locomotion_rl
     mpcDivergences_ = 0;
     for(size_t k = 0; k < controlStepsPerDecision_; ++k)
     {
-      if(!controlStep()) break;
+      if(!controlStep(uniform)) break;
     }
 
     scalar_t actionRate = 0.0;
@@ -325,6 +330,12 @@ namespace legged_locomotion_rl
       - (terminated_ ? settings_.terminationPenalty : 0.0);
 
     previousAction_ = appliedAction;
+
+    // New command after its duration, the next decision observes it
+    if(commandDecisions_ > 0) --commandDecisions_;
+    if(commandDecisions_ == 0 && !terminated_) sampleCommand(uniform);
+
+    updateObservation(uniform);
   }
 
   /******************************************************************************************************/
@@ -332,7 +343,74 @@ namespace legged_locomotion_rl
   /******************************************************************************************************/
   void LeggedEnvironment::observe(Observation& observation) const
   {
+    observation = observation_;
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  void LeggedEnvironment::sampleCommand(const UniformDistribution& uniform)
+  {
+    const bool zeroCommand = uniform(0.0, 1.0) < settings_.zeroCommandProbability;
+    command_ = {uniform(settings_.minimumHeadingVelocity, settings_.maximumHeadingVelocity),
+      uniform(settings_.minimumLateralVelocity, settings_.maximumLateralVelocity),
+      uniform(settings_.minimumYawRate, settings_.maximumYawRate)};
+    if(zeroCommand) command_.fill(0.0);
+
+    const scalar_t duration = uniform(settings_.minimumCommandDuration, settings_.maximumCommandDuration);
+    commandDecisions_ = std::max<size_t>(1, static_cast<size_t>(std::round(duration / settings_.decisionPeriod)));
+
+    if(!terminated_)
+    {
+      controller_.setCommand(command_[0], command_[1], 0.0, command_[2]);
+    }
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  void LeggedEnvironment::updatePush(const UniformDistribution& uniform)
+  {
+    const scalar_t time = simulator_->getState().time;
+
+    if(pushActive_ && time >= pushEndTime_ - timeEpsilon)
+    {
+      pushActive_ = false;
+      pushForce_.setZero();
+      simulator_->setBaseExternalForce(pushForce_);
+      nextPushTime_ = time + uniform(settings_.minimumTimeBetweenPushes, settings_.maximumTimeBetweenPushes);
+    }
+
+    if(!pushActive_ && time >= nextPushTime_ - timeEpsilon)
+    {
+      const bool shortPush = uniform(0.0, 1.0) < settings_.shortPushProbability;
+      const scalar_t force = shortPush ?
+        uniform(settings_.minimumShortPushForce, settings_.maximumShortPushForce) :
+        uniform(settings_.minimumLongPushForce, settings_.maximumLongPushForce);
+      const scalar_t duration = shortPush ?
+        uniform(settings_.minimumShortPushDuration, settings_.maximumShortPushDuration) :
+        uniform(settings_.minimumLongPushDuration, settings_.maximumLongPushDuration);
+      const scalar_t direction = uniform(-M_PI, M_PI);
+
+      pushActive_ = true;
+      pushEndTime_ = time + duration;
+      pushForce_ = vector3_t(force * std::cos(direction), force * std::sin(direction), 0.0);
+      simulator_->setBaseExternalForce(pushForce_);
+    }
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  void LeggedEnvironment::updateObservation(const UniformDistribution& uniform)
+  {
+    const auto noise = [&uniform](scalar_t amplitude)
+    {
+      return amplitude > 0.0 ? uniform(-amplitude, amplitude) : 0.0;
+    };
+
     const auto& state = simulator_->getState();
+    Observation& observation = observation_;
     size_t index = 0;
     const auto push = [&](scalar_t value)
     {
@@ -348,24 +426,36 @@ namespace legged_locomotion_rl
     push(0.0);
     push(command_[2] / settings_.angularVelocityScale);
 
+    // Measured state with noise (as of sensors and an estimator), the command, contacts and actions are exact
     assert(index == Definitions::BASE_VELOCITY_INDEX);
-    for(size_t i = 0; i < 3; ++i) push(state.baseLinearVelocity(i) / settings_.linearVelocityScale);
-    for(size_t i = 0; i < 3; ++i) push(state.baseAngularVelocity(i) / settings_.angularVelocityScale);
+    for(size_t i = 0; i < 3; ++i)
+    {
+      push((state.baseLinearVelocity(i) + noise(settings_.linearVelocityObservationNoise))
+        / settings_.linearVelocityScale);
+    }
+    for(size_t i = 0; i < 3; ++i)
+    {
+      push((state.baseAngularVelocity(i) + noise(settings_.angularVelocityObservationNoise))
+        / settings_.angularVelocityScale);
+    }
 
     assert(index == Definitions::GRAVITY_INDEX);
     const vector3_t gravity = getGravityInBase(state.baseOrientation);
-    for(size_t i = 0; i < 3; ++i) push(gravity(i));
+    for(size_t i = 0; i < 3; ++i) push(gravity(i) + noise(settings_.gravityObservationNoise));
 
     assert(index == Definitions::BASE_HEIGHT_INDEX);
-    push(getBaseHeight());
+    push(getBaseHeight() + noise(settings_.baseHeightObservationNoise));
 
     assert(index == Definitions::JOINT_POSITIONS_INDEX);
-
-    for(size_t i = 0; i < Definitions::JOINT_NUMBER; ++i) push(state.jointPositions(i));
+    for(size_t i = 0; i < Definitions::JOINT_NUMBER; ++i)
+    {
+      push(state.jointPositions(i) + noise(settings_.jointPositionObservationNoise));
+    }
     assert(index == Definitions::JOINT_VELOCITIES_INDEX);
     for(size_t i = 0; i < Definitions::JOINT_NUMBER; ++i)
     {
-      push(state.jointVelocities(i) / settings_.jointVelocityScale);
+      push((state.jointVelocities(i) + noise(settings_.jointVelocityObservationNoise))
+        / settings_.jointVelocityScale);
     }
     assert(index == Definitions::JOINT_TORQUES_INDEX);
     for(size_t i = 0; i < Definitions::JOINT_NUMBER; ++i) push(jointTorques_(i) / settings_.jointTorqueScale);
@@ -389,7 +479,8 @@ namespace legged_locomotion_rl
       state.basePosition.head<2>(), getBaseYaw(state.baseOrientation), settings_.terrainHeightResolution);
     for(const scalar_t height: terrainHeights)
     {
-      push(std::clamp(height / settings_.maximumTerrainHeight, -1.0, 1.0));
+      push(std::clamp((height + noise(settings_.terrainHeightObservationNoise)) / settings_.maximumTerrainHeight,
+        -1.0, 1.0));
     }
 
     assert(index == Definitions::PREVIOUS_ACTION_INDEX);
@@ -454,10 +545,12 @@ namespace legged_locomotion_rl
   /******************************************************************************************************/
   /******************************************************************************************************/
   /******************************************************************************************************/
-  bool LeggedEnvironment::controlStep()
+  bool LeggedEnvironment::controlStep(const UniformDistribution& uniform)
   {
     try
     {
+      updatePush(uniform);
+
       const auto& command = controller_.step(simulator_->getState());
       jointTorques_ = command.jointTorques;
 

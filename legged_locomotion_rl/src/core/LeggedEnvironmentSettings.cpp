@@ -64,6 +64,14 @@ namespace legged_locomotion_rl
         throw std::invalid_argument("[LeggedEnvironmentSettings]: " + name + " has to be finite and positive!");
       }
     }
+
+    void checkProbability(scalar_t value, const std::string& name)
+    {
+      if(!isFinite(value) || value < 0.0 || value > 1.0)
+      {
+        throw std::invalid_argument("[LeggedEnvironmentSettings]: " + name + " has to be in [0, 1]!");
+      }
+    }
   } // namespace
 
   /******************************************************************************************************/
@@ -92,6 +100,21 @@ namespace legged_locomotion_rl
     checkRange(settings.minimumHeadingVelocity, settings.maximumHeadingVelocity, "heading velocity");
     checkRange(settings.minimumLateralVelocity, settings.maximumLateralVelocity, "lateral velocity");
     checkRange(settings.minimumYawRate, settings.maximumYawRate, "yaw rate");
+    checkRange(settings.minimumCommandDuration, settings.maximumCommandDuration, "command duration");
+    checkPositive(settings.minimumCommandDuration, "Minimum command duration");
+    checkProbability(settings.zeroCommandProbability, "Zero command probability");
+
+    checkRange(settings.minimumTimeBetweenPushes, settings.maximumTimeBetweenPushes, "time between pushes");
+    checkNotNegative(settings.minimumTimeBetweenPushes, "Minimum time between pushes");
+    checkProbability(settings.shortPushProbability, "Short push probability");
+    checkRange(settings.minimumShortPushForce, settings.maximumShortPushForce, "short push force");
+    checkNotNegative(settings.minimumShortPushForce, "Minimum short push force");
+    checkRange(settings.minimumShortPushDuration, settings.maximumShortPushDuration, "short push duration");
+    checkPositive(settings.minimumShortPushDuration, "Minimum short push duration");
+    checkRange(settings.minimumLongPushForce, settings.maximumLongPushForce, "long push force");
+    checkNotNegative(settings.minimumLongPushForce, "Minimum long push force");
+    checkRange(settings.minimumLongPushDuration, settings.maximumLongPushDuration, "long push duration");
+    checkPositive(settings.minimumLongPushDuration, "Minimum long push duration");
 
     checkRange(settings.minimumSteppingFrequency, settings.maximumSteppingFrequency, "stepping frequency");
     checkNotNegative(settings.minimumSteppingFrequency, "Minimum stepping frequency");
@@ -127,6 +150,13 @@ namespace legged_locomotion_rl
     checkPositive(settings.jointVelocityScale, "Joint velocity scale");
     checkPositive(settings.jointTorqueScale, "Joint torque scale");
     checkPositive(settings.maximumTimeToContactSwitch, "Maximum time to contact switch");
+    checkNotNegative(settings.linearVelocityObservationNoise, "Linear velocity observation noise");
+    checkNotNegative(settings.angularVelocityObservationNoise, "Angular velocity observation noise");
+    checkNotNegative(settings.gravityObservationNoise, "Gravity observation noise");
+    checkNotNegative(settings.baseHeightObservationNoise, "Base height observation noise");
+    checkNotNegative(settings.jointPositionObservationNoise, "Joint position observation noise");
+    checkNotNegative(settings.jointVelocityObservationNoise, "Joint velocity observation noise");
+    checkNotNegative(settings.terrainHeightObservationNoise, "Terrain height observation noise");
     checkPositive(settings.terrainHeightResolution, "Terrain height resolution");
     checkPositive(settings.maximumTerrainHeight, "Maximum terrain height");
 
@@ -219,6 +249,21 @@ namespace legged_locomotion_rl
     load("maximumLateralVelocity", settings.maximumLateralVelocity);
     load("minimumYawRate", settings.minimumYawRate);
     load("maximumYawRate", settings.maximumYawRate);
+    load("minimumCommandDuration", settings.minimumCommandDuration);
+    load("maximumCommandDuration", settings.maximumCommandDuration);
+    load("zeroCommandProbability", settings.zeroCommandProbability);
+
+    load("minimumTimeBetweenPushes", settings.minimumTimeBetweenPushes);
+    load("maximumTimeBetweenPushes", settings.maximumTimeBetweenPushes);
+    load("shortPushProbability", settings.shortPushProbability);
+    load("minimumShortPushForce", settings.minimumShortPushForce);
+    load("maximumShortPushForce", settings.maximumShortPushForce);
+    load("minimumShortPushDuration", settings.minimumShortPushDuration);
+    load("maximumShortPushDuration", settings.maximumShortPushDuration);
+    load("minimumLongPushForce", settings.minimumLongPushForce);
+    load("maximumLongPushForce", settings.maximumLongPushForce);
+    load("minimumLongPushDuration", settings.minimumLongPushDuration);
+    load("maximumLongPushDuration", settings.maximumLongPushDuration);
 
     load("minimumSteppingFrequency", settings.minimumSteppingFrequency);
     load("maximumSteppingFrequency", settings.maximumSteppingFrequency);
@@ -241,6 +286,13 @@ namespace legged_locomotion_rl
     load("jointVelocityScale", settings.jointVelocityScale);
     load("jointTorqueScale", settings.jointTorqueScale);
     load("maximumTimeToContactSwitch", settings.maximumTimeToContactSwitch);
+    load("linearVelocityObservationNoise", settings.linearVelocityObservationNoise);
+    load("angularVelocityObservationNoise", settings.angularVelocityObservationNoise);
+    load("gravityObservationNoise", settings.gravityObservationNoise);
+    load("baseHeightObservationNoise", settings.baseHeightObservationNoise);
+    load("jointPositionObservationNoise", settings.jointPositionObservationNoise);
+    load("jointVelocityObservationNoise", settings.jointVelocityObservationNoise);
+    load("terrainHeightObservationNoise", settings.terrainHeightObservationNoise);
     load("terrainHeightResolution", settings.terrainHeightResolution);
     load("maximumTerrainHeight", settings.maximumTerrainHeight);
 

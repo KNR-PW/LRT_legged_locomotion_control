@@ -45,13 +45,34 @@ namespace legged_locomotion_rl
     std::map<std::string, ocs2::scalar_t> initialJointPositions;
     ocs2::scalar_t initialJointPositionNoise = 0.0;
 
-    // Base velocity command of an episode, uniform in the ranges (base frame) [m/s], [rad/s]
+    // Base velocity command, uniform in the ranges (base frame) [m/s], [rad/s]. A new command is sampled at the
+    // reset and after a duration uniform in [minimumCommandDuration, maximumCommandDuration] [s] (rounded to
+    // decisions, at least one), it is zero (standing in place) with zeroCommandProbability
     ocs2::scalar_t minimumHeadingVelocity = 0.0;
     ocs2::scalar_t maximumHeadingVelocity = 0.0;
     ocs2::scalar_t minimumLateralVelocity = 0.0;
     ocs2::scalar_t maximumLateralVelocity = 0.0;
     ocs2::scalar_t minimumYawRate = 0.0;
     ocs2::scalar_t maximumYawRate = 0.0;
+    ocs2::scalar_t minimumCommandDuration = 1.0;
+    ocs2::scalar_t maximumCommandDuration = 1.0;
+    ocs2::scalar_t zeroCommandProbability = 0.0;
+
+    // Pushes of the simulated robot: horizontal force at the center of mass of the base in a random direction of
+    // the world frame. Time between pushes is uniform in its range [s] (from the end of a push, the first one from
+    // the first decision). A push is short (impulse) with shortPushProbability, otherwise long: force [N] and
+    // duration [s] are uniform in the ranges of its kind (duration rounded up to controller steps)
+    ocs2::scalar_t minimumTimeBetweenPushes = 1.0;
+    ocs2::scalar_t maximumTimeBetweenPushes = 1.0;
+    ocs2::scalar_t shortPushProbability = 0.0;
+    ocs2::scalar_t minimumShortPushForce = 0.0;
+    ocs2::scalar_t maximumShortPushForce = 0.0;
+    ocs2::scalar_t minimumShortPushDuration = 0.1;
+    ocs2::scalar_t maximumShortPushDuration = 0.1;
+    ocs2::scalar_t minimumLongPushForce = 0.0;
+    ocs2::scalar_t maximumLongPushForce = 0.0;
+    ocs2::scalar_t minimumLongPushDuration = 1.0;
+    ocs2::scalar_t maximumLongPushDuration = 1.0;
 
     // Action ranges of the gait: stepping frequency [Hz], swing ratio
     ocs2::scalar_t minimumSteppingFrequency = 0.0;
@@ -85,6 +106,17 @@ namespace legged_locomotion_rl
     ocs2::scalar_t jointVelocityScale = 1.0;
     ocs2::scalar_t jointTorqueScale = 1.0;
     ocs2::scalar_t maximumTimeToContactSwitch = 1.0;
+
+    // Uniform noise of the observation (not of the state used by the controller) in [-noise, noise] before
+    // scaling, new in every decision: base linear velocity [m/s], base angular velocity [rad/s], gravity unit
+    // vector, base height [m], joint positions [rad], joint velocities [rad/s], terrain heights [m]
+    ocs2::scalar_t linearVelocityObservationNoise = 0.0;
+    ocs2::scalar_t angularVelocityObservationNoise = 0.0;
+    ocs2::scalar_t gravityObservationNoise = 0.0;
+    ocs2::scalar_t baseHeightObservationNoise = 0.0;
+    ocs2::scalar_t jointPositionObservationNoise = 0.0;
+    ocs2::scalar_t jointVelocityObservationNoise = 0.0;
+    ocs2::scalar_t terrainHeightObservationNoise = 0.0;
 
     // Terrain heights around the base: distance between points [m], heights relative to the ground under the base
     // are clipped to [-maximumTerrainHeight, maximumTerrainHeight] [m] and divided by it

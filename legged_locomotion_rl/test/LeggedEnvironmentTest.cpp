@@ -23,6 +23,7 @@
 using namespace ocs2;
 using namespace legged_locomotion_rl;
 using legged_locomotion_controller::LocomotionController;
+using legged_locomotion_controller::vector3_t;
 
 namespace
 {
@@ -62,12 +63,23 @@ namespace
 
       const std::vector<StartPlace>& getStartPlaces() const override { return startPlaces; }
 
+      void randomize(const UniformDistribution& /* uniform */) override
+      {
+        ++randomizations;
+      }
+
       void reset(const RobotState& state) override
       {
         state_ = state;
         state_.contacts.reset();
         for(size_t i = 0; i < endEffectorNames_.size(); ++i) state_.contacts.set(i);
         state_.contactsValid = true;
+        externalForce.setZero();
+      }
+
+      void setBaseExternalForce(const vector3_t& force) override
+      {
+        externalForce = force;
       }
 
       void step(const JointCommand& /* command */, scalar_t duration) override
@@ -79,6 +91,8 @@ namespace
       const RobotState& getState() const override { return state_; }
 
       size_t steps = 0;
+      size_t randomizations = 0;
+      vector3_t externalForce = vector3_t::Zero();
 
       std::vector<StartPlace> startPlaces = {{"first", 0.0, 0.0, 0.0}, {"second", 2.0, -1.0, 0.5},
         {"third", -3.0, 0.0, 0.0}};
@@ -161,6 +175,26 @@ TEST(LeggedEnvironmentSettingsTest, loader)
   auto negativePenalty = settings;
   negativePenalty.mpcDivergencePenalty = -1.0;
   EXPECT_THROW(checkLeggedEnvironmentSettings(negativePenalty), std::invalid_argument);
+
+  auto wrongProbability = settings;
+  wrongProbability.zeroCommandProbability = 1.5;
+  EXPECT_THROW(checkLeggedEnvironmentSettings(wrongProbability), std::invalid_argument);
+
+  auto noCommandDuration = settings;
+  noCommandDuration.minimumCommandDuration = 0.0;
+  EXPECT_THROW(checkLeggedEnvironmentSettings(noCommandDuration), std::invalid_argument);
+
+  auto wrongPushForce = settings;
+  wrongPushForce.minimumShortPushForce = 2.0 * wrongPushForce.maximumShortPushForce + 1.0;
+  EXPECT_THROW(checkLeggedEnvironmentSettings(wrongPushForce), std::invalid_argument);
+
+  auto noPushDuration = settings;
+  noPushDuration.minimumLongPushDuration = 0.0;
+  EXPECT_THROW(checkLeggedEnvironmentSettings(noPushDuration), std::invalid_argument);
+
+  auto negativeNoise = settings;
+  negativeNoise.jointVelocityObservationNoise = -0.1;
+  EXPECT_THROW(checkLeggedEnvironmentSettings(negativeNoise), std::invalid_argument);
 }
 
 TEST(TerrainSamplingTest, heightsAroundBase)
@@ -241,10 +275,12 @@ TEST(LeggedEnvironmentTest, episode)
   StandingSimulator& simulator = *simulatorPointer;
   LeggedEnvironment environment(settings, createControllerSettings(), std::move(simulatorPointer));
 
-  // Deterministic reset: midpoints of the ranges, robot stands during settling
-  environment.reset([](scalar_t minimum, scalar_t maximum) {return 0.5 * (minimum + maximum);});
+  // Deterministic reset: midpoints of the ranges, robot stands during settling, simulator is randomized
+  const auto midpoint = [](scalar_t minimum, scalar_t maximum) {return 0.5 * (minimum + maximum);};
+  environment.reset(midpoint);
   EXPECT_FALSE(environment.isTerminated()) << environment.getTerminationReason();
   EXPECT_EQ(simulator.steps, 50u);
+  EXPECT_EQ(simulator.randomizations, 1u);
   EXPECT_NEAR(environment.getCommand()[0], 0.15, 1e-12);
 
   // Start place in the middle of the list, base above the terrain
@@ -265,10 +301,10 @@ TEST(LeggedEnvironmentTest, episode)
   action[Definitions::PHASE_OFFSETS_INDEX + 1] = -1.0;
   action[Definitions::PHASE_OFFSETS_INDEX + 2] = 0.0;
   action[Definitions::SWING_PARAMETERS_INDEX] = 0.5;      // swing height 0.12 m of the first end effector
-  action[Definitions::WRENCH_INDEX + 2] = 0.1;            // 6 N up
+  action[Definitions::WRENCH_INDEX + 2] = 0.1;            // 0.1 of the maximum force up
 
   simulator.steps = 0;
-  environment.step(action);
+  environment.step(action, midpoint);
   EXPECT_EQ(simulator.steps, 50u);
   EXPECT_FALSE(environment.isTerminated()) << environment.getTerminationReason();
   EXPECT_TRUE(std::isfinite(environment.getReward()));
@@ -280,7 +316,7 @@ TEST(LeggedEnvironmentTest, episode)
   ASSERT_EQ(gait.phaseOffsets.size(), Definitions::PHASE_OFFSETS_DIM);
   EXPECT_NEAR(gait.phaseOffsets[0], -0.5, 1e-12);
   EXPECT_NEAR(gait.phaseOffsets[2], 0.0, 1e-12);
-  EXPECT_NEAR(environment.getController().getExternalWrench()(2), 6.0, 1e-12);
+  EXPECT_NEAR(environment.getController().getExternalWrench()(2), 0.1 * settings.maximumForce, 1e-12);
 
   // Observation: finite, gravity of the standing robot, times in [0, 1], previous action
   LeggedEnvironment::Observation observation;
@@ -332,7 +368,7 @@ TEST(LeggedEnvironmentTest, episode)
 
   // Actions out of range are clipped
   action.fill(5.0);
-  environment.step(action);
+  environment.step(action, midpoint);
   EXPECT_NEAR(environment.getController().getGaitParameters().steppingFrequency, 2.5, 1e-12);
   environment.observe(observation);
   EXPECT_DOUBLE_EQ(observation[Definitions::OBSERVATION_DIM - 1], 1.0);
@@ -366,7 +402,7 @@ TEST(LeggedEnvironmentTest, randomGaits)
     {
       action[Definitions::PHASE_OFFSETS_INDEX + j] = uniform(-1.0, 1.0);
     }
-    environment.step(action);
+    environment.step(action, uniform);
     EXPECT_TRUE(std::isfinite(environment.getReward()));
   }
 }
@@ -390,11 +426,11 @@ TEST(LeggedEnvironmentTest, actionFilter)
   action.fill(0.0);
   environment.reset(midpoint);
   action[Definitions::STEPPING_FREQUENCY_INDEX] = -1.0;
-  environment.step(action);
+  environment.step(action, midpoint);
   EXPECT_NEAR(environment.getController().getGaitParameters().steppingFrequency, frequency(-1.0), 1e-12);
 
   action[Definitions::STEPPING_FREQUENCY_INDEX] = 1.0;
-  environment.step(action);
+  environment.step(action, midpoint);
   EXPECT_NEAR(environment.getController().getGaitParameters().steppingFrequency, frequency(-0.5), 1e-12);
   LeggedEnvironment::Observation observation;
   environment.observe(observation);
@@ -402,6 +438,166 @@ TEST(LeggedEnvironmentTest, actionFilter)
 
   // New episode starts without the filter
   environment.reset(midpoint);
-  environment.step(action);
+  environment.step(action, midpoint);
   EXPECT_NEAR(environment.getController().getGaitParameters().steppingFrequency, frequency(1.0), 1e-12);
+}
+
+// Velocity command changes after its duration (rounded to decisions), the controller and the observation get it
+TEST(LeggedEnvironmentTest, commandChanges)
+{
+  auto settings = loadLeggedEnvironmentSettings(ENVIRONMENT_CONFIG_FILE, "legged_environment_settings", false);
+  settings.settleDuration = 0.0;
+  settings.minimumCommandDuration = settings.maximumCommandDuration = 0.29;
+  settings.zeroCommandProbability = 0.0;
+  settings.maximumConsecutiveMpcDivergences = 1000000;
+  settings.maximumConsecutiveWbcFailures = 1000000;
+  const LocomotionController controller(createControllerSettings());
+  LeggedEnvironment environment(settings, createControllerSettings(), createSimulator(controller));
+
+  // Minimum of the ranges first, then maximum
+  bool maximum = false;
+  const auto uniform = [&maximum](scalar_t minimumValue, scalar_t maximumValue)
+  {
+    return maximum ? maximumValue : minimumValue;
+  };
+
+  LeggedEnvironment::Action action;
+  action.fill(0.0);
+  action[Definitions::PHASE_OFFSETS_INDEX] = -1.0;
+  action[Definitions::PHASE_OFFSETS_INDEX + 1] = -1.0;
+  environment.reset(uniform);
+  EXPECT_DOUBLE_EQ(environment.getCommand()[0], settings.minimumHeadingVelocity);
+  EXPECT_DOUBLE_EQ(environment.getCommand()[2], settings.minimumYawRate);
+
+  // 0.29 s: 3 decisions with the first command
+  maximum = true;
+  for(size_t i = 0; i < 2; ++i)
+  {
+    environment.step(action, uniform);
+    ASSERT_FALSE(environment.isTerminated()) << environment.getTerminationReason();
+    EXPECT_DOUBLE_EQ(environment.getCommand()[0], settings.minimumHeadingVelocity) << "decision " << i;
+  }
+  environment.step(action, uniform);
+  ASSERT_FALSE(environment.isTerminated()) << environment.getTerminationReason();
+  EXPECT_DOUBLE_EQ(environment.getCommand()[0], settings.maximumHeadingVelocity);
+  EXPECT_DOUBLE_EQ(environment.getCommand()[1], settings.maximumLateralVelocity);
+  EXPECT_DOUBLE_EQ(environment.getCommand()[2], settings.maximumYawRate);
+
+  LeggedEnvironment::Observation observation;
+  environment.observe(observation);
+  EXPECT_NEAR(observation[Definitions::COMMAND_INDEX], settings.maximumHeadingVelocity
+    / settings.linearVelocityScale, 1e-12);
+  EXPECT_NEAR(observation[Definitions::COMMAND_INDEX + 5], settings.maximumYawRate / settings.angularVelocityScale,
+    1e-12);
+
+  // Zero command (standing in place)
+  settings.zeroCommandProbability = 1.0;
+  LeggedEnvironment standing(settings, createControllerSettings(), createSimulator(controller));
+  maximum = false;
+  standing.reset(uniform);
+  for(const scalar_t velocity: standing.getCommand()) EXPECT_EQ(velocity, 0.0);
+}
+
+// Short pushes at the center of mass of the base: start after the time between pushes, end after their duration
+TEST(LeggedEnvironmentTest, pushes)
+{
+  auto settings = loadLeggedEnvironmentSettings(ENVIRONMENT_CONFIG_FILE, "legged_environment_settings", false);
+  settings.settleDuration = 0.0;
+  settings.minimumTimeBetweenPushes = settings.maximumTimeBetweenPushes = 0.1;
+  settings.shortPushProbability = 1.0;
+  settings.minimumShortPushForce = settings.maximumShortPushForce = 50.0;
+  settings.minimumShortPushDuration = settings.maximumShortPushDuration = 0.1;
+
+  // Robot does not move, episodes are not ended by the controller
+  settings.maximumConsecutiveMpcDivergences = 1000000;
+  settings.maximumConsecutiveWbcFailures = 1000000;
+  const LocomotionController controller(createControllerSettings());
+  auto simulatorPointer = createSimulator(controller);
+  StandingSimulator& simulator = *simulatorPointer;
+  LeggedEnvironment environment(settings, createControllerSettings(), std::move(simulatorPointer));
+
+  // Midpoint: direction 0, along the world x axis. Trot
+  const auto midpoint = [](scalar_t minimum, scalar_t maximum) {return 0.5 * (minimum + maximum);};
+  LeggedEnvironment::Action action;
+  action.fill(0.0);
+  action[Definitions::PHASE_OFFSETS_INDEX] = -1.0;
+  action[Definitions::PHASE_OFFSETS_INDEX + 1] = -1.0;
+  environment.reset(midpoint);
+  EXPECT_EQ(environment.getPushForce(), vector3_t::Zero());
+
+  // Decisions of 0.1 s: push in the second one, the next one starts 0.1 s after its end
+  const std::vector<bool> pushed = {false, true, false, true};
+  for(size_t i = 0; i < pushed.size(); ++i)
+  {
+    environment.step(action, midpoint);
+    ASSERT_FALSE(environment.isTerminated()) << environment.getTerminationReason();
+    const vector3_t expected = pushed[i] ? vector3_t(50.0, 0.0, 0.0) : vector3_t::Zero();
+    EXPECT_LT((environment.getPushForce() - expected).norm(), 1e-9) << "decision " << i;
+    EXPECT_LT((simulator.externalForce - expected).norm(), 1e-9) << "decision " << i;
+  }
+
+  // Long pushes last several decisions
+  settings.shortPushProbability = 0.0;
+  settings.minimumLongPushForce = settings.maximumLongPushForce = 20.0;
+  settings.minimumLongPushDuration = settings.maximumLongPushDuration = 0.3;
+  LeggedEnvironment longPushes(settings, createControllerSettings(), createSimulator(controller));
+  longPushes.reset(midpoint);
+  size_t pushedDecisions = 0;
+  for(size_t i = 0; i < 5; ++i)
+  {
+    longPushes.step(action, midpoint);
+    ASSERT_FALSE(longPushes.isTerminated()) << longPushes.getTerminationReason();
+    if(!longPushes.getPushForce().isZero()) ++pushedDecisions;
+  }
+  EXPECT_EQ(pushedDecisions, 3u);
+}
+
+// Noise of the measured state in the observation, not of the command and actions, constant until the next step
+TEST(LeggedEnvironmentTest, observationNoise)
+{
+  auto settings = loadLeggedEnvironmentSettings(ENVIRONMENT_CONFIG_FILE, "legged_environment_settings", false);
+  settings.settleDuration = 0.0;
+  settings.initialJointPositionNoise = 0.0;
+  settings.minimumShortPushForce = settings.maximumShortPushForce = 0.0;
+  settings.minimumLongPushForce = settings.maximumLongPushForce = 0.0;
+  const LocomotionController controller(createControllerSettings());
+  LeggedEnvironment environment(settings, createControllerSettings(), createSimulator(controller));
+
+  // Maximum of every range: noise is its maximum
+  const auto maximum = [](scalar_t, scalar_t maximumValue) {return maximumValue;};
+  environment.reset(maximum);
+  ASSERT_FALSE(environment.isTerminated()) << environment.getTerminationReason();
+
+  LeggedEnvironment::Observation observation;
+  environment.observe(observation);
+  EXPECT_NEAR(observation[Definitions::BASE_VELOCITY_INDEX], settings.linearVelocityObservationNoise
+    / settings.linearVelocityScale, 1e-9);
+  EXPECT_NEAR(observation[Definitions::BASE_VELOCITY_INDEX + 5], settings.angularVelocityObservationNoise
+    / settings.angularVelocityScale, 1e-9);
+  EXPECT_NEAR(observation[Definitions::GRAVITY_INDEX + 2], -1.0 + settings.gravityObservationNoise, 1e-9);
+  EXPECT_NEAR(observation[Definitions::BASE_HEIGHT_INDEX], settings.initialBaseHeight
+    + settings.baseHeightObservationNoise, 1e-9);
+  const auto& jointNames = environment.getController().getJointNames();
+  EXPECT_NEAR(observation[Definitions::JOINT_POSITIONS_INDEX], settings.initialJointPositions.at(jointNames[0])
+    + settings.jointPositionObservationNoise, 1e-9);
+  EXPECT_NEAR(observation[Definitions::JOINT_VELOCITIES_INDEX], settings.jointVelocityObservationNoise
+    / settings.jointVelocityScale, 1e-9);
+  EXPECT_NEAR(observation[Definitions::TERRAIN_HEIGHTS_INDEX], settings.terrainHeightObservationNoise
+    / settings.maximumTerrainHeight, 1e-9);
+  EXPECT_NEAR(observation[Definitions::COMMAND_INDEX], settings.maximumHeadingVelocity
+    / settings.linearVelocityScale, 1e-12);
+
+  // The same observation until the next step
+  LeggedEnvironment::Observation again;
+  environment.observe(again);
+  EXPECT_EQ(observation, again);
+
+  // No noise with midpoints
+  LeggedEnvironment::Action action;
+  action.fill(0.0);
+  const auto midpoint = [](scalar_t minimum, scalar_t maximumValue) {return 0.5 * (minimum + maximumValue);};
+  environment.step(action, midpoint);
+  environment.observe(observation);
+  EXPECT_NEAR(observation[Definitions::GRAVITY_INDEX + 2], -1.0, 1e-9);
+  EXPECT_NEAR(observation[Definitions::BASE_HEIGHT_INDEX], settings.initialBaseHeight, 1e-9);
 }

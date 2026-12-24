@@ -55,6 +55,26 @@ namespace legged_locomotion_rl
       checkNotNegative(gains.velocity, "Velocity gain of " + jointName);
     }
 
+    // Positive scales, minimum not greater than maximum
+    const auto checkScales = [](scalar_t minimum, scalar_t maximum, const std::string& name)
+    {
+      if(!std::isfinite(minimum) || !std::isfinite(maximum) || !(minimum > 0.0) || minimum > maximum)
+      {
+        throw std::invalid_argument("[MujocoSimulatorSettings]: Range of " + name + " scale has to be finite and "
+          "positive, minimum not greater than maximum!");
+      }
+    };
+
+    const auto& randomization = settings.randomization;
+    checkScales(randomization.minimumBaseMassScale, randomization.maximumBaseMassScale, "base mass");
+    checkNotNegative(randomization.maximumBaseComOffset, "Maximum base center of mass offset");
+    checkScales(randomization.minimumLinkMassScale, randomization.maximumLinkMassScale, "link mass");
+    checkNotNegative(randomization.maximumLinkComOffset, "Maximum link center of mass offset");
+    checkScales(randomization.minimumFrictionScale, randomization.maximumFrictionScale, "friction");
+    checkScales(randomization.minimumMotorStrengthScale, randomization.maximumMotorStrengthScale, "motor strength");
+    checkScales(randomization.minimumJointDampingScale, randomization.maximumJointDampingScale, "joint damping");
+    checkScales(randomization.minimumJointFrictionScale, randomization.maximumJointFrictionScale, "joint friction");
+
     checkNotNegative(settings.contactForceThreshold, "Contact force threshold");
     checkNotNegative(settings.terrainMapMargin, "Terrain map margin");
     if(!std::isfinite(settings.terrainMapResolution) || !(settings.terrainMapResolution > 0.0))
@@ -116,6 +136,22 @@ namespace legged_locomotion_rl
     load("contactForceThreshold", settings.contactForceThreshold);
     load("terrainMapResolution", settings.terrainMapResolution);
     load("terrainMapMargin", settings.terrainMapMargin);
+
+    auto& randomization = settings.randomization;
+    load("randomization.minimumBaseMassScale", randomization.minimumBaseMassScale);
+    load("randomization.maximumBaseMassScale", randomization.maximumBaseMassScale);
+    load("randomization.maximumBaseComOffset", randomization.maximumBaseComOffset);
+    load("randomization.minimumLinkMassScale", randomization.minimumLinkMassScale);
+    load("randomization.maximumLinkMassScale", randomization.maximumLinkMassScale);
+    load("randomization.maximumLinkComOffset", randomization.maximumLinkComOffset);
+    load("randomization.minimumFrictionScale", randomization.minimumFrictionScale);
+    load("randomization.maximumFrictionScale", randomization.maximumFrictionScale);
+    load("randomization.minimumMotorStrengthScale", randomization.minimumMotorStrengthScale);
+    load("randomization.maximumMotorStrengthScale", randomization.maximumMotorStrengthScale);
+    load("randomization.minimumJointDampingScale", randomization.minimumJointDampingScale);
+    load("randomization.maximumJointDampingScale", randomization.maximumJointDampingScale);
+    load("randomization.minimumJointFrictionScale", randomization.minimumJointFrictionScale);
+    load("randomization.maximumJointFrictionScale", randomization.maximumJointFrictionScale);
 
     checkMujocoSimulatorSettings(settings);
 

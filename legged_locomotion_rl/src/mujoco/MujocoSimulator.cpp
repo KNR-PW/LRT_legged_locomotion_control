@@ -39,7 +39,8 @@ namespace legged_locomotion_rl
     std::shared_ptr<const terrain_model::TerrainModel> terrain, const MujocoSimulatorSettings& settings,
     std::vector<std::string> jointNames, std::vector<std::string> endEffectorNames):
       scene_(std::move(scene)), terrain_(std::move(terrain)), jointNames_(std::move(jointNames)),
-      endEffectorNames_(std::move(endEffectorNames)), contactForceThreshold_(settings.contactForceThreshold)
+      endEffectorNames_(std::move(endEffectorNames)), contactForceThreshold_(settings.contactForceThreshold),
+      randomization_(settings.randomization)
   {
     checkMujocoSimulatorSettings(settings);
     if(!scene_ || !terrain_)
@@ -47,7 +48,13 @@ namespace legged_locomotion_rl
       throw std::invalid_argument("[MujocoSimulator]: Scene or terrain is missing!");
     }
 
-    const mjModel& model = scene_->getModel();
+    // Own model, nominal until randomize()
+    model_.reset(mj_copyModel(nullptr, &scene_->getModel()));
+    if(!model_)
+    {
+      throw std::runtime_error("[MujocoSimulator]: MuJoCo model not copied!");
+    }
+    const mjModel& model = *model_;
 
     int freeJointNumber = 0;
     for(int i = 0; i < model.njnt; ++i)
@@ -56,6 +63,7 @@ namespace legged_locomotion_rl
       ++freeJointNumber;
       basePositionIndex_ = model.jnt_qposadr[i];
       baseVelocityIndex_ = model.jnt_dofadr[i];
+      baseBody_ = model.jnt_bodyid[i];
     }
     if(freeJointNumber != 1 || static_cast<size_t>(model.njnt) != jointNames_.size() + 1)
     {
@@ -86,6 +94,7 @@ namespace legged_locomotion_rl
         throw std::invalid_argument("[MujocoSimulator]: Gains of unknown joint " + jointName + "!");
       }
     }
+    motorStrengths_.assign(joints_.size(), 1.0);
 
     endEffectorOfGeom_.assign(model.ngeom, -1);
     for(size_t i = 0; i < endEffectorNames_.size(); ++i)
@@ -121,6 +130,55 @@ namespace legged_locomotion_rl
   /******************************************************************************************************/
   /******************************************************************************************************/
   /******************************************************************************************************/
+  void MujocoSimulator::randomize(const UniformDistribution& uniform)
+  {
+    const mjModel& nominal = scene_->getModel();
+    mjModel& model = *model_;
+
+    // Bodies of the robot: the base and all bodies below it (the base is a child of the world body)
+    for(int body = 0; body < model.nbody; ++body)
+    {
+      if(model.body_rootid[body] != baseBody_) continue;
+      const bool isBase = body == baseBody_;
+      const scalar_t massScale = isBase ?
+        uniform(randomization_.minimumBaseMassScale, randomization_.maximumBaseMassScale) :
+        uniform(randomization_.minimumLinkMassScale, randomization_.maximumLinkMassScale);
+      const scalar_t comOffset = isBase ? randomization_.maximumBaseComOffset : randomization_.maximumLinkComOffset;
+
+      // The same shape with a different density: inertia changes as the mass
+      model.body_mass[body] = massScale * nominal.body_mass[body];
+      for(int k = 0; k < 3; ++k)
+      {
+        model.body_inertia[3 * body + k] = massScale * nominal.body_inertia[3 * body + k];
+        model.body_ipos[3 * body + k] = nominal.body_ipos[3 * body + k] + uniform(-comOffset, comOffset);
+      }
+    }
+
+    // Sliding friction of all geoms
+    for(int geom = 0; geom < model.ngeom; ++geom)
+    {
+      model.geom_friction[3 * geom] = nominal.geom_friction[3 * geom]
+        * uniform(randomization_.minimumFrictionScale, randomization_.maximumFrictionScale);
+    }
+
+    for(size_t i = 0; i < joints_.size(); ++i)
+    {
+      const int dof = joints_[i].velocityIndex;
+      model.dof_damping[dof] = nominal.dof_damping[dof]
+        * uniform(randomization_.minimumJointDampingScale, randomization_.maximumJointDampingScale);
+      model.dof_frictionloss[dof] = nominal.dof_frictionloss[dof]
+        * uniform(randomization_.minimumJointFrictionScale, randomization_.maximumJointFrictionScale);
+      motorStrengths_[i] = uniform(randomization_.minimumMotorStrengthScale,
+        randomization_.maximumMotorStrengthScale);
+    }
+
+    // Derived constants of the model (e.g. masses of subtrees), data is reset by reset()
+    mj_setConst(model_.get(), data_.get());
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
   void MujocoSimulator::reset(const RobotState& state)
   {
     const auto jointNumber = static_cast<Eigen::Index>(joints_.size());
@@ -129,9 +187,10 @@ namespace legged_locomotion_rl
       throw std::invalid_argument("[MujocoSimulator]: Wrong number of joints of the state!");
     }
 
-    const mjModel& model = scene_->getModel();
+    const mjModel& model = *model_;
     mj_resetData(&model, data_.get());
     data_->time = state.time;
+    baseExternalForce_.setZero();
 
     const quaternion_t orientation = state.baseOrientation.normalized();
     mjtNum* basePosition = data_->qpos + basePositionIndex_;
@@ -164,6 +223,26 @@ namespace legged_locomotion_rl
   /******************************************************************************************************/
   /******************************************************************************************************/
   /******************************************************************************************************/
+  void MujocoSimulator::setBaseExternalForce(const vector3_t& force)
+  {
+    if(!force.allFinite())
+    {
+      throw std::invalid_argument("[MujocoSimulator]: External force is not finite!");
+    }
+    baseExternalForce_ = force;
+
+    // Force and torque at the center of mass of the body in the world frame, kept by MuJoCo between steps
+    mjtNum* wrench = data_->xfrc_applied + 6 * baseBody_;
+    for(int i = 0; i < 3; ++i)
+    {
+      wrench[i] = force(i);
+      wrench[3 + i] = 0.0;
+    }
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
   void MujocoSimulator::step(const JointCommand& command, scalar_t duration)
   {
     const auto jointNumber = static_cast<Eigen::Index>(joints_.size());
@@ -178,7 +257,7 @@ namespace legged_locomotion_rl
       throw std::runtime_error("[MujocoSimulator]: Joint command is not finite!");
     }
 
-    const mjModel& model = scene_->getModel();
+    const mjModel& model = *model_;
     const scalar_t timeStep = model.opt.timestep;
     const auto stepNumber = static_cast<long>(std::round(duration / timeStep));
     if(stepNumber < 1 || std::abs(static_cast<scalar_t>(stepNumber) * timeStep - duration) > 1e-9)
@@ -195,7 +274,7 @@ namespace legged_locomotion_rl
         const scalar_t torque = command.jointTorques(i)
           + joint.positionGain * (command.jointPositions(i) - data_->qpos[joint.positionIndex])
           + joint.velocityGain * (command.jointVelocities(i) - data_->qvel[joint.velocityIndex]);
-        appliedTorques_(i) = std::clamp(torque, joint.minimumTorque, joint.maximumTorque);
+        appliedTorques_(i) = motorStrengths_[i] * std::clamp(torque, joint.minimumTorque, joint.maximumTorque);
         data_->qfrc_applied[joint.velocityIndex] = appliedTorques_(i);
       }
       mj_step(&model, data_.get());
@@ -239,7 +318,7 @@ namespace legged_locomotion_rl
     for(int i = 0; i < data_->ncon; ++i)
     {
       mjtNum force[6];
-      mj_contactForce(&scene_->getModel(), data_.get(), i, force);
+      mj_contactForce(model_.get(), data_.get(), i, force);
       for(const int geom: {data_->contact[i].geom[0], data_->contact[i].geom[1]})
       {
         if(geom >= 0 && endEffectorOfGeom_[geom] >= 0) normalForces_[endEffectorOfGeom_[geom]] += force[0];

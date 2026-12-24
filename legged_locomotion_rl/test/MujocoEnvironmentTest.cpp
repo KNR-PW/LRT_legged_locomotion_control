@@ -49,18 +49,25 @@ TEST(MujocoEnvironmentTest, trot)
   controllerSettings.urdfFile = std::string(MPC_CONFIG_DIRECTORY) + "/meldog.urdf";
   const LocomotionController controller(controllerSettings);
 
+  // One command, no pushes and noise, nominal simulator model
   auto settings = loadLeggedEnvironmentSettings(ENVIRONMENT_CONFIG_FILE, "legged_environment_settings", false);
   settings.minimumHeadingVelocity = settings.maximumHeadingVelocity = 0.3;
   settings.minimumLateralVelocity = settings.maximumLateralVelocity = 0.0;
   settings.minimumYawRate = settings.maximumYawRate = 0.0;
+  settings.minimumCommandDuration = settings.maximumCommandDuration = 100.0;
+  settings.zeroCommandProbability = 0.0;
+  settings.minimumShortPushForce = settings.maximumShortPushForce = 0.0;
+  settings.minimumLongPushForce = settings.maximumLongPushForce = 0.0;
+  auto simulatorSettings = loadMujocoSimulatorSettings(SIMULATOR_CONFIG_FILE, "mujoco_simulator_settings", false);
+  simulatorSettings.randomization = MujocoSimulatorSettings::Randomization();
 
-  const auto factory = createMujocoSimulatorFactory(SCENE_FILE,
-    loadMujocoSimulatorSettings(SIMULATOR_CONFIG_FILE, "mujoco_simulator_settings", false),
-    controller.getJointNames(), controller.getEndEffectorNames());
+  const auto factory = createMujocoSimulatorFactory(SCENE_FILE, simulatorSettings, controller.getJointNames(),
+    controller.getEndEffectorNames());
   LeggedEnvironment environment(settings, controllerSettings, factory());
 
   // Minimum of every range: first start place, heading velocity 0.3 m/s
-  environment.reset([](scalar_t minimum, scalar_t) {return minimum;});
+  const auto minimum = [](scalar_t minimumValue, scalar_t) {return minimumValue;};
+  environment.reset(minimum);
   ASSERT_FALSE(environment.isTerminated()) << environment.getTerminationReason();
   EXPECT_EQ(environment.getStartPlace().name, "flat");
   const scalar_t startPosition = environment.getSimulator().getState().basePosition.x();
@@ -76,7 +83,7 @@ TEST(MujocoEnvironmentTest, trot)
   size_t divergences = 0;
   for(size_t i = 0; i < 40; ++i)
   {
-    environment.step(action);
+    environment.step(action, minimum);
     divergences += environment.getMpcDivergences();
     ASSERT_FALSE(environment.isTerminated()) << "decision " << i << ": " << environment.getTerminationReason();
   }

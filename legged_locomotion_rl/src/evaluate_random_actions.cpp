@@ -21,7 +21,7 @@
  * Runs the environment with random actions (as at the start of training) without a learned policy: shows which
  * actions make the robot fall and checks the MPC, the WBC and the simulator in many short episodes.
  * Usage: evaluate_random_actions [environment number] [episodes of every environment] [action groups] [seed]
- *   [decisions between phase changes] [action filter factor] [MPC config directory]
+ *   [decisions between phase changes] [action filter factor] [MPC config directory] [robustness] [scene]
  *  - environments run in parallel threads,
  *  - action groups: comma separated gait (stepping frequency, swing ratio), phases, gaits (phase offsets of a random
  *    gait of Meldog: trot, pace, bound or walk), swing, wrench, or none or all (without gaits).
@@ -30,12 +30,16 @@
  *    actions in every decision,
  *  - action filter factor of the environment settings is replaced by the given one,
  *  - MPC config directory with task.info, legged_model.info and meldog.urdf (default: config of the robot),
- *    e.g. a copy with another maximum phase offset rate.
+ *    e.g. a copy with another maximum phase offset rate,
+ *  - robustness: on (default, settings of the configs) or off: nominal simulator model, no pushes, constant
+ *    velocity command of an episode and no observation noise (as before these features),
+ *  - scene: MJCF file of the MuJoCo scene (default: the training scene, e.g. config/mujoco/flat_stairs.xml).
  * Prints the last decisions of every episode that ended before the time limit (FALL), a summary (RESULT) and falls
  * of every leg layout (LAYOUT: end effectors with the same phase offset) and change of the leg layout (CHANGE).
  */
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <exception>
 #include <iomanip>
@@ -170,6 +174,25 @@ namespace
     return elements;
   }
 
+  // Nominal simulator model, no pushes, one velocity command per episode, no observation noise
+  void disableRobustness(LeggedEnvironmentSettings& settings, MujocoSimulatorSettings& simulatorSettings)
+  {
+    auto& randomization = simulatorSettings.randomization;
+    randomization = MujocoSimulatorSettings::Randomization();
+
+    settings.minimumCommandDuration = settings.maximumCommandDuration = 1.0e6;
+    settings.zeroCommandProbability = 0.0;
+    settings.minimumShortPushForce = settings.maximumShortPushForce = 0.0;
+    settings.minimumLongPushForce = settings.maximumLongPushForce = 0.0;
+    settings.linearVelocityObservationNoise = 0.0;
+    settings.angularVelocityObservationNoise = 0.0;
+    settings.gravityObservationNoise = 0.0;
+    settings.baseHeightObservationNoise = 0.0;
+    settings.jointPositionObservationNoise = 0.0;
+    settings.jointVelocityObservationNoise = 0.0;
+    settings.terrainHeightObservationNoise = 0.0;
+  }
+
   Results runEpisodes(LeggedEnvironment& environment, size_t episodes, const std::vector<size_t>& randomElements,
     bool randomGaits, size_t phaseChangeDecisions, unsigned seed)
   {
@@ -211,7 +234,7 @@ namespace
           const auto& gait = gaits[std::min(gaits.size() - 1, static_cast<size_t>(uniform(0.0, 4.0)))];
           for(size_t i = 0; i < gait.size(); ++i) action[definitions::PHASE_OFFSETS_INDEX + i] = 2.0 * gait[i];
         }
-        environment.step(action);
+        environment.step(action, uniform);
 
         // Leg layout of the decision (gait of the controller), changes after the first decision
         const std::string newLayout = getLegLayout(environment.getController().getGaitParameters().phaseOffsets,
@@ -235,8 +258,10 @@ namespace
         history << "  " << state.time << " s: x " << state.basePosition.x() << " y "
           << state.basePosition.y() << " z " << state.basePosition.z() << " tilt " << tilt * 180.0 / M_PI
           << " v " << state.baseLinearVelocity.x() << " " << state.baseLinearVelocity.y() << " "
-          << state.baseAngularVelocity.z() << " contacts " << state.contacts.to_string().substr(
-            state.contacts.size() - definitions::END_EFFECTOR_NUMBER)
+          << state.baseAngularVelocity.z() << " command " << environment.getCommand()[0] << " "
+          << environment.getCommand()[1] << " " << environment.getCommand()[2] << " push "
+          << environment.getPushForce().x() << " " << environment.getPushForce().y() << " contacts "
+          << state.contacts.to_string().substr(state.contacts.size() - definitions::END_EFFECTOR_NUMBER)
           << " divergences " << environment.getMpcDivergences() << "\n";
       }
 
@@ -289,6 +314,17 @@ int main(int argc, char** argv)
 
     auto settings = loadLeggedEnvironmentSettings(ENVIRONMENT_CONFIG_FILE, "legged_environment_settings", false);
     if(argc > 6) settings.actionFilterFactor = std::stod(argv[6]);
+    auto simulatorSettings = loadMujocoSimulatorSettings(SIMULATOR_CONFIG_FILE, "mujoco_simulator_settings", false);
+    const std::string robustness = argc > 8 ? argv[8] : "on";
+    if(robustness == "off")
+    {
+      disableRobustness(settings, simulatorSettings);
+    }
+    else if(robustness != "on")
+    {
+      std::cerr << "Robustness has to be on or off: " << robustness << std::endl;
+      return 1;
+    }
     checkLeggedEnvironmentSettings(settings);
     legged_locomotion_controller::LocomotionController::Settings controllerSettings;
     const std::string mpcConfigDirectory = argc > 7 ? argv[7] : std::string(MPC_CONFIG_DIRECTORY);
@@ -297,9 +333,13 @@ int main(int argc, char** argv)
     controllerSettings.wbcFile = std::string(WBC_CONFIG_DIRECTORY) + "/legged_wbc.info";
     controllerSettings.urdfFile = mpcConfigDirectory + "/meldog.urdf";
     const legged_locomotion_controller::LocomotionController controller(controllerSettings);
-    const auto simulatorFactory = createMujocoSimulatorFactory(SCENE_FILE,
-      loadMujocoSimulatorSettings(SIMULATOR_CONFIG_FILE, "mujoco_simulator_settings", false),
+    // Scene and its terrain map for the MPC (slow, once for all environments)
+    const std::string sceneFile = argc > 9 ? argv[9] : std::string(SCENE_FILE);
+    const auto terrainStart = std::chrono::steady_clock::now();
+    const auto simulatorFactory = createMujocoSimulatorFactory(sceneFile, simulatorSettings,
       controller.getJointNames(), controller.getEndEffectorNames());
+    std::cout << "Scene " << sceneFile << " and its terrain created in " << std::chrono::duration<double>(
+      std::chrono::steady_clock::now() - terrainStart).count() << " s" << std::endl;
 
     Results results;
     bool failed = false;
@@ -330,7 +370,7 @@ int main(int argc, char** argv)
     const double decisions = std::max<double>(1.0, static_cast<double>(results.decisions));
     std::cout << "\nRESULT random actions: " << groups << ", environments: " << environmentNumber
       << ", episodes: " << results.episodes << ", decisions between phase changes: " << phaseChangeDecisions
-      << ", action filter factor: " << settings.actionFilterFactor
+      << ", action filter factor: " << settings.actionFilterFactor << ", robustness: " << robustness
       << "\nRESULT mean episode length: " << decisions / std::max<size_t>(1, results.episodes) << " of "
       << maximumEpisodeLength << " decisions"
       << "\nRESULT mean reward of a decision: " << results.reward / decisions

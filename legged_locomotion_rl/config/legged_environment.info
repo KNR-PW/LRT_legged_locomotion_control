@@ -66,13 +66,35 @@ legged_environment_settings
   }
   initialJointPositionNoise   0.05
 
-  ; Base velocity command of an episode (base frame), uniform in the ranges [m/s], [rad/s]
+  ; Base velocity command (base frame), uniform in the ranges [m/s], [rad/s]. A new command is sampled at the reset
+  ; and after a duration uniform in [minimumCommandDuration, maximumCommandDuration] [s] (rounded to decisions),
+  ; it is zero (standing in place) with zeroCommandProbability
   minimumHeadingVelocity     -0.3
   maximumHeadingVelocity      0.6
   minimumLateralVelocity     -0.3
   maximumLateralVelocity      0.3
   minimumYawRate             -0.8
   maximumYawRate              0.8
+  minimumCommandDuration      2.0
+  maximumCommandDuration      6.0
+  zeroCommandProbability      0.1
+
+  ; Pushes of the simulated robot: horizontal force at the center of mass of the base in a random direction.
+  ; Time between pushes [s] (from the end of a push, the first one from the first decision), a push is short
+  ; (impulse) with shortPushProbability, otherwise long: force [N] and duration [s] of both kinds (duration rounded
+  ; up to WBC steps). Meldog (21.4 kg): 90 N for 0.15 s changes the base velocity by about 0.6 m/s, 25 N is about
+  ; 0.12 of its weight. Force 0.0: no pushes
+  minimumTimeBetweenPushes    2.0
+  maximumTimeBetweenPushes    6.0
+  shortPushProbability        0.5
+  minimumShortPushForce       30.0
+  maximumShortPushForce       90.0
+  minimumShortPushDuration    0.05
+  maximumShortPushDuration    0.15
+  minimumLongPushForce        5.0
+  maximumLongPushForce        25.0
+  minimumLongPushDuration     1.0
+  maximumLongPushDuration     4.0
 
   ; Action ranges of the gait: stepping frequency [Hz] (gait_static_settings limits apply), swing ratio
   minimumSteppingFrequency    1.0
@@ -108,6 +130,17 @@ legged_environment_settings
   jointVelocityScale          10.0
   jointTorqueScale            30.0
   maximumTimeToContactSwitch  1.0
+
+  ; Uniform noise of the observation (not of the state used by the controller) in [-noise, noise] before scaling,
+  ; new in every decision: base linear velocity [m/s], base angular velocity [rad/s], gravity unit vector, base
+  ; height [m], joint positions [rad], joint velocities [rad/s], terrain heights [m]
+  linearVelocityObservationNoise  0.1
+  angularVelocityObservationNoise 0.2
+  gravityObservationNoise         0.05
+  baseHeightObservationNoise      0.02
+  jointPositionObservationNoise   0.01
+  jointVelocityObservationNoise   0.5
+  terrainHeightObservationNoise   0.02
 
   ; Terrain heights around the base (number of points: UserDefinitions.hpp, 11 x 11): distance between points [m],
   ; heights relative to the ground under the base are clipped to this absolute value [m] and divided by it
