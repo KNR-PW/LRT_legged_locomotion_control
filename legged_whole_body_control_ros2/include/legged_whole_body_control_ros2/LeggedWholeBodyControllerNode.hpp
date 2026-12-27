@@ -193,6 +193,11 @@ namespace legged_whole_body_control_ros2
       std::vector<legged_whole_body_control::vector3_t> terrainNormals_;
       legged_whole_body_control::contact_flags_t contactFlags_;
 
+      // Planned contact flags and the search for the ground of the contact flags fusion
+      legged_whole_body_control::contact_flags_t plannedContactFlags_;
+      legged_whole_body_control::contact_flags_t searchFlags_;
+      std::vector<ocs2::scalar_t> searchDurations_;
+
       // Read once in on_configure, contact sensors correct planned contact flags
       bool useContactSensors_ = true;
 

@@ -249,6 +249,12 @@ namespace legged_locomotion_controller
       const contact_flags_t& getContactFlags() const;
 
       /**
+       * End effectors searching for the ground in the last step: planned contact without measured contact, the WBC
+       * moves them down along the terrain normal (wbc_base_settings.contactSearchSettings)
+       */
+      const contact_flags_t& getContactSearchFlags() const;
+
+      /**
        * Planned time [s] to the next touchdown (end effectors in swing) and to the next lift off (end effectors
        * in contact) at the time of the last step, infinity when there is none in the policy (or when standing)
        */

@@ -72,7 +72,7 @@ TEST(ContactFlagsFusionTest, plannedStanceFollowsSensor)
   const std::vector<scalar_t> noTouchdown = {infinity, infinity};
 
   EXPECT_EQ(fusion.update(0.01, flags(true, true), flags(true, true), noTouchdown), flags(true, true));
-  // Late touchdown or slip: no contact, end effector is moved to its planned position
+  // Late touchdown or slip: no contact, end effector searches for the ground
   EXPECT_EQ(fusion.update(0.02, flags(true, true), flags(true, false), noTouchdown), flags(true, false));
 }
 
@@ -118,4 +118,68 @@ TEST(ContactFlagsFusionTest, delayedLiftOffWhenSupportIsMissing)
   // Support is back: lift off starts now (0.3), so contact at 0.35 is not an early touchdown
   // (0.05 s since lift off < 0.15 s to touchdown)
   EXPECT_EQ(fusion.update(0.35, flags(false, true), flags(true, true), {0.15, infinity}), flags(false, true));
+}
+
+TEST(ContactFlagsFusionTest, searchForGroundAtLateTouchdown)
+{
+  ContactFlagsFusion fusion(2);
+  fusion.reset(0.0, flags(true, true));
+
+  // End effector 0 in swing from 0.1: no search in swing
+  fusion.update(0.1, flags(false, true), flags(false, true), {0.4, infinity});
+  EXPECT_EQ(fusion.getSearchFlags(), flags(false, false));
+
+  // Planned touchdown at 0.5 without contact: search starts, it lasts until the measured contact
+  EXPECT_EQ(fusion.update(0.5, flags(true, true), flags(false, true), {infinity, infinity}), flags(false, true));
+  EXPECT_EQ(fusion.getSearchFlags(), flags(true, false));
+  EXPECT_NEAR(fusion.getSearchDurations()[0], 0.0, 1e-12);
+  fusion.update(0.53, flags(true, true), flags(false, true), {infinity, infinity});
+  EXPECT_EQ(fusion.getSearchFlags(), flags(true, false));
+  EXPECT_NEAR(fusion.getSearchDurations()[0], 0.03, 1e-12);
+  EXPECT_EQ(fusion.getSearchDurations()[1], 0.0);
+
+  EXPECT_EQ(fusion.update(0.56, flags(true, true), flags(true, true), {infinity, infinity}), flags(true, true));
+  EXPECT_EQ(fusion.getSearchFlags(), flags(false, false));
+  EXPECT_EQ(fusion.getSearchDurations()[0], 0.0);
+}
+
+TEST(ContactFlagsFusionTest, searchForGroundAfterLostContact)
+{
+  ContactFlagsFusion fusion(2);
+  fusion.reset(0.0, flags(true, true));
+
+  // Contact of end effector 1 lost in the planned stance at 0.2: search starts then, not at the touchdown
+  fusion.update(0.1, flags(true, true), flags(true, true), {infinity, infinity});
+  fusion.update(0.2, flags(true, true), flags(true, false), {infinity, infinity});
+  fusion.update(0.25, flags(true, true), flags(true, false), {infinity, infinity});
+  EXPECT_EQ(fusion.getSearchFlags(), flags(false, true));
+  EXPECT_NEAR(fusion.getSearchDurations()[1], 0.05, 1e-12);
+
+  // Planned lift off ends the search
+  fusion.update(0.3, flags(true, false), flags(true, false), {infinity, 0.3});
+  EXPECT_EQ(fusion.getSearchFlags(), flags(false, false));
+  EXPECT_EQ(fusion.getSearchDurations()[1], 0.0);
+
+  // Contact lost again in the next stance: a new search from that time
+  fusion.update(0.6, flags(true, true), flags(true, true), {infinity, infinity});
+  fusion.update(0.7, flags(true, true), flags(true, false), {infinity, infinity});
+  EXPECT_NEAR(fusion.getSearchDurations()[1], 0.0, 1e-12);
+  fusion.update(0.72, flags(true, true), flags(true, false), {infinity, infinity});
+  EXPECT_NEAR(fusion.getSearchDurations()[1], 0.02, 1e-12);
+}
+
+TEST(ContactFlagsFusionTest, resetEndsSearch)
+{
+  ContactFlagsFusion fusion(2);
+  fusion.reset(0.0, flags(true, true));
+  fusion.update(0.1, flags(true, true), flags(false, true), {infinity, infinity});
+  ASSERT_EQ(fusion.getSearchFlags(), flags(true, false));
+
+  fusion.reset(0.2, flags(true, true));
+  EXPECT_EQ(fusion.getSearchFlags(), flags(false, false));
+  EXPECT_EQ(fusion.getSearchDurations()[0], 0.0);
+
+  // After the reset the search starts again from the next update without contact
+  fusion.update(0.3, flags(true, true), flags(false, true), {infinity, infinity});
+  EXPECT_NEAR(fusion.getSearchDurations()[0], 0.0, 1e-12);
 }

@@ -25,6 +25,10 @@ using namespace legged_whole_body_control::test;
 
 namespace
 {
+  // Required block of the WBC base settings in config files written by the tests
+  const std::string contactSearchSettings =
+    "  contactSearchSettings\n  {\n    velocity 0.15\n    maximumDepth 0.05\n    freeContactForces true\n  }\n";
+
   WbcBase::Settings createSettings(bool useTorqueRateLimits, scalar_t maximumTorqueRate,
     scalar_t relaxedMaximumTorqueRate = -1.0)
   {
@@ -381,7 +385,7 @@ TEST(TorqueRateLimitsSettingsTest, loader)
          << "  contactSphereRadiuses\n  {\n    [0] 0.0\n  }\n"
          << "  useBaseTrackingTask false\n  useEndEffectorsTrackingTask false\n  useFrictionConeTask false\n"
          << "  useTorqueLimitsTask false\n"
-         << "  desiredFrequency 500.0\n" << rateLimits << "}\n"
+         << "  desiredFrequency 500.0\n" << contactSearchSettings << rateLimits << "}\n"
          << "joint_transmissions\n{\n  simpleTransmissions\n  {\n  }\n  differentialTransmissions\n  {\n  }\n"
          << "  fourBarLinkages\n  {\n  }\n}\n";
     file.close();
@@ -440,7 +444,7 @@ TEST(TorqueLimitsSettingsTest, loader)
          << "  endEffectorThreeDofNames\n  {\n    [0] foot_link\n  }\n  endEffectorSixDofNames\n  {\n  }\n"
          << "  contactSphereRadiuses\n  {\n    [0] 0.0\n  }\n"
          << "  useBaseTrackingTask false\n  useEndEffectorsTrackingTask false\n  useFrictionConeTask false\n"
-         << "  desiredFrequency 500.0\n" << torqueLimits << "}\n"
+         << "  desiredFrequency 500.0\n" << contactSearchSettings << torqueLimits << "}\n"
          << "joint_transmissions\n{\n  simpleTransmissions\n  {\n  }\n  differentialTransmissions\n  {\n  }\n"
          << "  fourBarLinkages\n  {\n  }\n}\n";
     file.close();
@@ -552,7 +556,7 @@ TEST(JointTransmissionsSettingsTest, requiredInWbcSettings)
        << "  endEffectorThreeDofNames\n  {\n    [0] foot_link\n  }\n  endEffectorSixDofNames\n  {\n  }\n"
        << "  contactSphereRadiuses\n  {\n    [0] 0.0\n  }\n"
        << "  useBaseTrackingTask false\n  useEndEffectorsTrackingTask false\n  useFrictionConeTask false\n"
-       << "  useTorqueLimitsTask false\n  desiredFrequency 500.0\n}\n";
+       << "  useTorqueLimitsTask false\n  desiredFrequency 500.0\n" << contactSearchSettings << "}\n";
   file.close();
   EXPECT_THROW(loadWbcBaseSettings(path, "wbc_base_settings", false), std::invalid_argument);
 }

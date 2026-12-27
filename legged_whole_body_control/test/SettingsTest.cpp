@@ -1,5 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+
 #include <legged_whole_body_control/WbcBase.hpp>
 #include <legged_whole_body_control/WeightedWbc.hpp>
 #include <legged_whole_body_control/path_management/package_path.h>
@@ -42,6 +47,9 @@ TEST(WbcBaseSettingsTest, loader)
   EXPECT_NEAR(settings.torqueLimitsSettings.torqueLimitScale, 0.95, eps);
   EXPECT_NEAR(settings.torqueRateLimitsSettings.maximumTorqueRate, 1234.0, eps);
   EXPECT_NEAR(settings.torqueRateLimitsSettings.relaxedMaximumTorqueRate, 4321.0, eps);
+  EXPECT_NEAR(settings.contactSearchSettings.velocity, 0.12, eps);
+  EXPECT_NEAR(settings.contactSearchSettings.maximumDepth, 0.034, eps);
+  EXPECT_TRUE(settings.contactSearchSettings.freeContactForces);
 
   const vector3_t trueBaseLinearFeedForward     = vector3_t{0.1, 0.2, 0.3};
   const vector3_t trueBaseLinearProportional    = vector3_t{0.4, 0.5, 0.6};
@@ -113,6 +121,38 @@ TEST(WbcBaseSettingsTest, loader)
   EXPECT_EQ(settings.jointTransmissions.fourBarLinkages[0].firstJoint, "RFH_joint");
   EXPECT_EQ(settings.jointTransmissions.fourBarLinkages[0].secondJoint, "RFK_joint");
   EXPECT_NEAR(settings.jointTransmissions.fourBarLinkages[0].secondJointReduction, -1.0, eps);
+}
+
+// Contact search settings are required and not negative
+TEST(WbcBaseSettingsTest, contactSearchSettings)
+{
+  const std::string filePath = legged_whole_body_control::package_path::getPath()
+    + "/test/config/wbc_base.info";
+  std::ifstream file(filePath);
+  const std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  const std::string path = (std::filesystem::temp_directory_path() / "wbc_base_search_test.info").string();
+
+  // Copy of the file with a changed line of the key
+  const auto loadChanged = [&](const std::string& key, const std::string& line)
+  {
+    std::string changed = content;
+    const size_t position = changed.find("    " + key);
+    EXPECT_NE(position, std::string::npos) << key;
+    changed.replace(position, changed.find('\n', position) - position, line);
+    std::ofstream(path) << changed;
+    return loadWbcBaseSettings(path);
+  };
+
+  EXPECT_THROW(loadChanged("velocity", ""), std::invalid_argument);
+  EXPECT_THROW(loadChanged("maximumDepth", ""), std::invalid_argument);
+  EXPECT_THROW(loadChanged("freeContactForces", ""), std::invalid_argument);
+  EXPECT_THROW(loadChanged("velocity", "    velocity -0.1"), std::invalid_argument);
+  EXPECT_THROW(loadChanged("maximumDepth", "    maximumDepth -0.01"), std::invalid_argument);
+
+  // 0.0: no search
+  const auto settings = loadChanged("velocity", "    velocity 0.0");
+  EXPECT_EQ(settings.contactSearchSettings.velocity, 0.0);
+  EXPECT_FALSE(loadChanged("freeContactForces", "    freeContactForces false").contactSearchSettings.freeContactForces);
 }
 
 TEST(WeightedWbcSettingsTest, loader)

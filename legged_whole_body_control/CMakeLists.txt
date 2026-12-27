@@ -119,6 +119,7 @@ if(BUILD_TESTING)
         test/RollingContactTest.cpp
         test/TorqueRateLimitsTest.cpp
         test/ContactFlagsFusionTest.cpp
+        test/ContactSearchTest.cpp
         test/MpcPolicyEvaluatorTest.cpp
     )
     ament_target_dependencies(${PROJECT_NAME}_test ${THIS_PACKAGE_DEPENDS})

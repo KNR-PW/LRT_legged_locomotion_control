@@ -180,6 +180,9 @@ namespace legged_locomotion_controller
     std::vector<legged_whole_body_control::vector3_t> terrainNormals;
     contact_flags_t plannedContactFlags;
     contact_flags_t contactFlags;
+    // Search for the ground of the contact flags fusion (planned contact without measured contact)
+    contact_flags_t searchFlags;
+    std::vector<scalar_t> searchDurations;
     bool followingPolicy = false;
     size_t consecutiveWbcFailures = 0;
 
@@ -407,6 +410,8 @@ namespace legged_locomotion_controller
 
     contactFlags = standingFlags;
     plannedContactFlags = standingFlags;
+    searchFlags.reset();
+    searchDurations.assign(endEffectorNum, 0.0);
     timesToTouchdown.assign(endEffectorNum, infinity);
     timesToLiftOff.assign(endEffectorNum, infinity);
     terrainNormals.assign(endEffectorNum, legged_whole_body_control::vector3_t::UnitZ());
@@ -522,6 +527,10 @@ namespace legged_locomotion_controller
           timesToTouchdown);
       }
 
+      // Without the fusion (no sensors, reset) there is no search
+      searchFlags = contactFlagsFusionPtr->getSearchFlags();
+      searchDurations = contactFlagsFusionPtr->getSearchDurations();
+
       terrainNormals = policyEvaluatorPtr->getTerrainNormals(time);
     }
     else
@@ -539,6 +548,8 @@ namespace legged_locomotion_controller
       // All end effectors in contact, last terrain normals are kept
       plannedContactFlags = standingFlags;
       contactFlags = standingFlags;
+      searchFlags.reset();
+      std::fill(searchDurations.begin(), searchDurations.end(), 0.0);
       timesToTouchdown.assign(endEffectorNum, infinity);
       timesToLiftOff.assign(endEffectorNum, infinity);
     }
@@ -546,7 +557,7 @@ namespace legged_locomotion_controller
     wbcPtr->updateDesired(time - wbcPeriod, previousDesiredState, previousDesiredInput);
     wbcPtr->updateDesired(time, desiredState, desiredInput);
     wbcPtr->updateMeasured(time, observation.state, measuredInput);
-    wbcPtr->updateContactFlags(time, contactFlags);
+    wbcPtr->updateContactFlags(time, contactFlags, plannedContactFlags, searchFlags, searchDurations);
     wbcPtr->updateTerrainNormals(time, terrainNormals);
 
     command.followingPolicy = followingPolicy;
@@ -562,9 +573,10 @@ namespace legged_locomotion_controller
 
     if(followingPolicy)
     {
-      // Planned joint state one WBC period ahead
-      command.jointVelocities = access::getJointVelocities(nextDesiredInput, modelInfo);
-      command.jointPositions = access::getJointPositions(nextDesiredState, modelInfo);
+      // Planned joint state one WBC period ahead, joints of legs whose contacts differ from the plan follow the WBC
+      wbcPtr->getJointCommand(access::getJointPositions(nextDesiredState, modelInfo),
+        access::getJointVelocities(nextDesiredInput, modelInfo), wbcPeriod, command.jointPositions,
+        command.jointVelocities);
     }
     else
     {
@@ -969,6 +981,15 @@ namespace legged_locomotion_controller
     return impl_->plannedContactFlags;
   }
 
+  const contact_flags_t& LocomotionController::getContactSearchFlags() const
+  {
+    impl_->checkStarted();
+    return impl_->searchFlags;
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
   const contact_flags_t& LocomotionController::getContactFlags() const
   {
     impl_->checkStarted();

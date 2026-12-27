@@ -110,8 +110,9 @@ namespace legged_whole_body_control
   /**
    * Contact flags for WBC from planned (MPC policy) and measured (contact sensors) contacts:
    *  - planned stance, measured contact: contact,
-   *  - planned stance, no measured contact (late touchdown, slip): no contact, so the end effector
-   *    is tracked to its planned stance position (it is moved to the ground) and has no force,
+   *  - planned stance, no measured contact (late touchdown, slip): no contact, the end effector searches
+   *    for the ground (search flag and duration since the start of the search, WBC moves it down along
+   *    the terrain normal, WbcBase::ContactSearchSettings) and has no force,
    *  - planned swing, measured contact in the first half of swing: no contact, end effector
    *    is still lifting off. But when any planned stance end effector has no contact (late
    *    touchdown), it stays in contact (delayed lift off), so the robot keeps its support,
@@ -127,7 +128,9 @@ namespace legged_whole_body_control
 
       explicit ContactFlagsFusion(size_t endEffectorNum):
         endEffectorNum_(endEffectorNum),
-        liftOffTimes_(endEffectorNum, 0.0) {}
+        liftOffTimes_(endEffectorNum, 0.0),
+        searchStartTimes_(endEffectorNum, 0.0),
+        searchDurations_(endEffectorNum, 0.0) {}
 
       /**
        * Starts from planned flags (e.g. standing before the policy or no contact sensors),
@@ -138,6 +141,8 @@ namespace legged_whole_body_control
         previousPlannedFlags_ = plannedFlags;
         earlyTouchdownFlags_.reset();
         std::fill(liftOffTimes_.begin(), liftOffTimes_.end(), time);
+        searchFlags_.reset();
+        std::fill(searchDurations_.begin(), searchDurations_.end(), 0.0);
       }
 
       /**
@@ -170,8 +175,20 @@ namespace legged_whole_body_control
             // Planned touchdown reached, early touchdown is not needed anymore
             earlyTouchdownFlags_[i] = false;
             flags[i] = measuredFlags[i];
+
+            // Search for the ground starts when the planned stance has no contact (at the planned touchdown or
+            // when the contact is lost) and ends with the measured contact
+            if(!measuredFlags[i] && !searchFlags_[i])
+            {
+              searchStartTimes_[i] = time;
+            }
+            searchFlags_[i] = !measuredFlags[i];
+            searchDurations_[i] = searchFlags_[i] ? time - searchStartTimes_[i] : 0.0;
             continue;
           }
+
+          searchFlags_[i] = false;
+          searchDurations_[i] = 0.0;
 
           if(previousPlannedFlags_[i])
           {
@@ -203,6 +220,12 @@ namespace legged_whole_body_control
         return flags;
       }
 
+      /** End effectors searching for the ground after the last update(): planned stance without measured contact */
+      const contact_flags_t& getSearchFlags() const { return searchFlags_; }
+
+      /** Time since the start of the search for the ground of every end effector [s], 0.0 when not searching */
+      const std::vector<ocs2::scalar_t>& getSearchDurations() const { return searchDurations_; }
+
     private:
 
       const size_t endEffectorNum_;
@@ -212,6 +235,11 @@ namespace legged_whole_body_control
 
       // Time of the last planned lift off of every end effector
       std::vector<ocs2::scalar_t> liftOffTimes_;
+
+      // Search for the ground: active flags, start times and durations
+      contact_flags_t searchFlags_;
+      std::vector<ocs2::scalar_t> searchStartTimes_;
+      std::vector<ocs2::scalar_t> searchDurations_;
   };
 } // namespace legged_whole_body_control
 

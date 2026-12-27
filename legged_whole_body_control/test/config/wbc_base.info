@@ -230,6 +230,22 @@ wbc_base_settings
     frictionCoefficient 0.6
   }
 
+  ; Search for the ground (ContactFlagsFusion): an end effector planned in stance without measured contact (late
+  ; touchdown, e.g. terrain map too high, or lost contact) moves down along the terrain normal with velocity [m/s]
+  ; for at most maximumDepth [m]. End effectors kept in contact against the plan (delayed lift off, early touchdown)
+  ; have free forces (the planned zero force is not tracked), joints of both get the WBC joint state, not the plan.
+  ; Required, not negative, velocity 0.0: no search (end effector held in its planned position). Without the search
+  ; a map 5-8 mm too high left feet hovering ~0.1 s per step and the base sank ~5 cm per step (MuJoCo, 3 cm stairs)
+  ; freeContactForces (required): while an end effector searches, forces of all contacts are free (not tracked), so
+  ; the contacts carry its planned force. With force tracking they carried about a half of it (weight 0.05 against 10
+  ; of the base tracking) and the base sank ~0.2 m/s while feet searched (MuJoCo)
+  contactSearchSettings
+  {
+    velocity          0.12
+    maximumDepth      0.034
+    freeContactForces true
+  }
+
   desiredFrequency 100.0
 }
 

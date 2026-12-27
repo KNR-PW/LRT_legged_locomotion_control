@@ -191,6 +191,7 @@ namespace legged_whole_body_control_ros2
 
     contactFlagsFusionPtr_ = std::make_unique<ContactFlagsFusion>(endEffectorNum_);
     timesToTouchdown_.assign(endEffectorNum_, 0.0);
+    searchDurations_.assign(endEffectorNum_, 0.0);
 
     // Contact frames in WBC end effector order, names from previous configuration can be different
     contactFrameNameIndexMap_.clear();
@@ -488,6 +489,10 @@ namespace legged_whole_body_control_ros2
 
         contactFlags_ = getPolicyContactFlags(time, currentTime);
         terrainNormals_ = policyEvaluatorPtr_->getTerrainNormals(time);
+
+        // Without the fusion (no sensors, old contacts) there is no search
+        searchFlags_ = contactFlagsFusionPtr_->getSearchFlags();
+        searchDurations_ = contactFlagsFusionPtr_->getSearchDurations();
       }
       else
       {
@@ -509,6 +514,9 @@ namespace legged_whole_body_control_ros2
 
         // All end effectors in contact, last terrain normals are kept
         contactFlags_ = contact_flags_t((size_t(1) << endEffectorNum_) - 1);
+        plannedContactFlags_ = contactFlags_;
+        searchFlags_.reset();
+        std::fill(searchDurations_.begin(), searchDurations_.end(), 0.0);
       }
 
       wbcPtr_->updateDesired(time - wbcDurationSeconds_, previousDesiredState_, previousDesiredInput_);
@@ -517,7 +525,7 @@ namespace legged_whole_body_control_ros2
       wbcPtr_->updateMeasured(time, currentMeasuredObservation_.state,
         currentMeasuredObservation_.input);
 
-      wbcPtr_->updateContactFlags(time, contactFlags_);
+      wbcPtr_->updateContactFlags(time, contactFlags_, plannedContactFlags_, searchFlags_, searchDurations_);
 
       wbcPtr_->updateTerrainNormals(time, terrainNormals_);
 
@@ -562,9 +570,11 @@ namespace legged_whole_body_control_ros2
 
       if(followingPolicy_)
       {
-        // Planned joint state one WBC period ahead (as second point of MRT joint trajectory)
-        velocities = access_helper_functions::getJointVelocities(nextDesiredInput_, modelInfo_);
-        positions = access_helper_functions::getJointPositions(nextDesiredState_, modelInfo_);
+        // Planned joint state one WBC period ahead (as second point of MRT joint trajectory), joints of legs whose
+        // contacts differ from the plan follow the WBC
+        wbcPtr_->getJointCommand(access_helper_functions::getJointPositions(nextDesiredState_, modelInfo_),
+          access_helper_functions::getJointVelocities(nextDesiredInput_, modelInfo_), wbcDurationSeconds_,
+          positions, velocities);
       }
       else
       {
@@ -634,6 +644,9 @@ namespace legged_whole_body_control_ros2
 
     // WBC stands on flat terrain until MPC policy is received
     contactFlags_ = contact_flags_t((size_t(1) << endEffectorNum_) - 1);
+    plannedContactFlags_ = contactFlags_;
+    searchFlags_.reset();
+    std::fill(searchDurations_.begin(), searchDurations_.end(), 0.0);
     terrainNormals_.assign(endEffectorNum_, vector3_t{0.0, 0.0, 1.0});
     setStandingReference();
 
@@ -766,6 +779,7 @@ namespace legged_whole_body_control_ros2
     const rclcpp::Time& currentTime)
   {
     const contact_flags_t plannedFlags = policyEvaluatorPtr_->getContactFlags(time);
+    plannedContactFlags_ = plannedFlags;
 
     if(!useContactSensors_) return plannedFlags;
 

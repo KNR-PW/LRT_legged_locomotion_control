@@ -75,6 +75,22 @@ namespace legged_whole_body_control
         ocs2::scalar_t torqueLimitScale = 1.0;
       };
 
+      struct ContactSearchSettings
+      {
+        // End effectors searching for the ground (planned stance without measured contact, ContactFlagsFusion)
+        // move down along the terrain normal with this velocity [m/s] (not negative), their tangential motion is
+        // planned. 0.0: no search, the end effector is tracked to its planned position
+        ocs2::scalar_t velocity = 0.0;
+
+        // Largest depth of the search [m] (not negative): the end effector stops after maximumDepth / velocity
+        // of the search
+        ocs2::scalar_t maximumDepth = 0.0;
+
+        // While an end effector searches for the ground, forces of all contacts are free (not tracked): the
+        // contacts carry the force planned for the searching end effector (base tracking), not only a part of it
+        bool freeContactForces = false;
+      };
+
       struct TorqueRateLimitsTaskSettings
       {
         // Maximum change of joint torques per second [Nm/s], must be positive. Change since the last
@@ -120,6 +136,9 @@ namespace legged_whole_body_control
         TorqueLimitsTaskSettings torqueLimitsSettings;
         TorqueRateLimitsTaskSettings torqueRateLimitsSettings;
 
+        // Search for the ground of end effectors without the planned contact (required)
+        ContactSearchSettings contactSearchSettings;
+
         // Transmissions between joints and actuators (empty: actuators = joints). Torque limits, torque rate
         // limits, torque rate cost and torque regularization are formulated for actuator torques T tau,
         // URDF effort limits of joint i are limits of actuator i
@@ -144,7 +163,25 @@ namespace legged_whole_body_control
       void updateMeasured(ocs2::scalar_t time, const ocs2::vector_t& state, 
         const ocs2::vector_t& input);
 
+      // Contact flags of the plan, no end effector searches for the ground
       void updateContactFlags(ocs2::scalar_t time, const contact_flags_t& contactFlags);
+
+      /**
+       * Contact flags that differ from the planned ones (ContactFlagsFusion):
+       *  - end effectors in contact that are planned in swing (early touchdown, delayed lift off) have free contact
+       *    forces (the planned zero force is not tracked), so they carry the load of a missing support,
+       *  - end effectors searching for the ground (not in contact) move down along the terrain normal for at most
+       *    the maximum depth (contactSearchSettings), their tangential motion is planned,
+       *  - joints of both get the measured joint state in getJointCommand().
+       * @param [in] time: current time
+       * @param [in] contactFlags: contact flags of the WBC
+       * @param [in] plannedContactFlags: contact flags of the plan
+       * @param [in] searchFlags: end effectors searching for the ground, not in contact
+       * @param [in] searchDurations: time since the start of the search of every end effector [s]
+       */
+      void updateContactFlags(ocs2::scalar_t time, const contact_flags_t& contactFlags,
+        const contact_flags_t& plannedContactFlags, const contact_flags_t& searchFlags,
+        const std::vector<ocs2::scalar_t>& searchDurations);
 
       // One finite, non-zero normal per end effector (asserted), normals are normalized
       void updateTerrainNormals(ocs2::scalar_t time, const std::vector<vector3_t>& normals);
@@ -161,6 +198,27 @@ namespace legged_whole_body_control
       Eigen::Ref<const vector3_t> getEndEffectorForce(size_t endEffectorIndex) const;
 
       Eigen::Ref<const vector6_t> getEndEffectorWrench(size_t endEffectorIndex) const;
+
+      /**
+       * Actuated joints between the base and every end effector (e.g. joints of a leg), as indices of the
+       * joint vector of the model info, in the end effector order
+       */
+      const std::vector<std::vector<size_t>>& getEndEffectorJointIndices() const;
+
+      /**
+       * Joint state for the joint controllers duration ahead: the planned joint state, except joints of end effectors
+       * whose contact flags differ from the planned ones or that search for the ground (updateContactFlags), they get
+       * the measured joint state moved by the WBC joint accelerations of the last solution, so joint controllers do
+       * not move them along the plan (e.g. lift off of a delayed support)
+       * @param [in] plannedPositions: planned joint positions duration ahead
+       * @param [in] plannedVelocities: planned joint velocities duration ahead
+       * @param [in] duration: time ahead [s], e.g. one WBC period
+       * @param [out] positions: joint positions
+       * @param [out] velocities: joint velocities
+       */
+      void getJointCommand(Eigen::Ref<const ocs2::vector_t> plannedPositions,
+        Eigen::Ref<const ocs2::vector_t> plannedVelocities, ocs2::scalar_t duration,
+        Eigen::Ref<ocs2::vector_t> positions, Eigen::Ref<ocs2::vector_t> velocities) const;
 
       /**
        * Computes the whole body control solution.
@@ -211,6 +269,11 @@ namespace legged_whole_body_control
     // and it is not older than 10 WBC periods (e.g. after reactivation)
     bool isPreviousSolutionValid(ocs2::scalar_t time) const;
 
+    // Linear swing acceleration of end effector i searching for the ground: its normal component is replaced by
+    // tracking of the search velocity (down along the terrain normal, no position feedback)
+    vector3_t getContactSearchAcceleration(size_t i, const vector3_t& acceleration,
+      const vector3_t& derivativeGain, const vector3_t& velocityMeasured) const;
+
     size_t numberOfDecisionVariables_;
     
     Settings settings_;
@@ -235,6 +298,11 @@ namespace legged_whole_body_control
 
     ocs2::scalar_t timeContact_;
     contact_flags_t contactFlags_;
+    contact_flags_t plannedContactFlags_;
+    contact_flags_t searchFlags_;
+    std::vector<ocs2::scalar_t> searchDurations_;
+
+    std::vector<std::vector<size_t>> endEffectorJointIndices_;
 
     ocs2::scalar_t timeNormals_;
     std::vector<vector3_t> terrainNormals_;

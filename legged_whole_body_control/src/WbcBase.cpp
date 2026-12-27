@@ -187,6 +187,34 @@ namespace legged_whole_body_control
       }
     }
 
+    const auto& search = settings_.contactSearchSettings;
+    if(!std::isfinite(search.velocity) || search.velocity < 0.0 || !std::isfinite(search.maximumDepth)
+      || search.maximumDepth < 0.0)
+    {
+      throw std::invalid_argument("[WbcBase]: Contact search velocity and maximum depth must be finite and not "
+        "negative!");
+    }
+
+    // Actuated joints supporting every end effector frame: joints of the model after the 6 base velocities
+    endEffectorJointIndices_.resize(numberOfEndEffectors);
+    for(size_t i = 0; i < numberOfEndEffectors; ++i)
+    {
+      const pinocchio::JointIndex parentJoint = model.frames[info_.endEffectorFrameIndices[i]].parentJoint;
+      for(const pinocchio::JointIndex joint: model.supports[parentJoint])
+      {
+        if(joint == 0) continue;
+        for(int k = 0; k < model.joints[joint].nv(); ++k)
+        {
+          const int velocityIndex = model.joints[joint].idx_v() + k;
+          if(velocityIndex >= 6)
+          {
+            endEffectorJointIndices_[i].push_back(static_cast<size_t>(velocityIndex - 6));
+          }
+        }
+      }
+    }
+    searchDurations_.assign(numberOfEndEffectors, 0.0);
+
     torqueLimitsTask_ = formulateTorqueLimitsTask();
 
     mappingMeasured_.setPinocchioInterface(pinocchioInterfaceMeasured_);
@@ -254,6 +282,31 @@ namespace legged_whole_body_control
 
     timeContact_ = time;
     contactFlags_ = contactFlags;
+    plannedContactFlags_ = contactFlags;
+    searchFlags_.reset();
+    std::fill(searchDurations_.begin(), searchDurations_.end(), 0.0);
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  void WbcBase::updateContactFlags(scalar_t time, const contact_flags_t& contactFlags,
+    const contact_flags_t& plannedContactFlags, const contact_flags_t& searchFlags,
+    const std::vector<scalar_t>& searchDurations)
+  {
+    const size_t numberOfEndEffectors = info_.numThreeDofContacts + info_.numSixDofContacts;
+    assert((plannedContactFlags >> numberOfEndEffectors).none());
+    // End effectors in contact do not search for the ground
+    assert((searchFlags & contactFlags).none());
+    assert(searchDurations.size() == numberOfEndEffectors);
+    assert(std::all_of(searchDurations.cbegin(), searchDurations.cend(), [](scalar_t duration) {
+      return std::isfinite(duration) && duration >= 0.0;
+    }));
+
+    updateContactFlags(time, contactFlags);
+    plannedContactFlags_ = plannedContactFlags;
+    searchFlags_ = searchFlags;
+    std::copy(searchDurations.cbegin(), searchDurations.cbegin() + numberOfEndEffectors, searchDurations_.begin());
   }
 
   /******************************************************************************************************/
@@ -318,6 +371,47 @@ namespace legged_whole_body_control
     assert(endEffectorIndex < info_.numThreeDofContacts);
     size_t contactStartIndex = info_.generalizedCoordinatesNum + 3 * endEffectorIndex;
     return currentResult_.block<3, 1>(contactStartIndex, 0);
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  const std::vector<std::vector<size_t>>& WbcBase::getEndEffectorJointIndices() const
+  {
+    return endEffectorJointIndices_;
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  void WbcBase::getJointCommand(Eigen::Ref<const vector_t> plannedPositions,
+    Eigen::Ref<const vector_t> plannedVelocities, scalar_t duration, Eigen::Ref<vector_t> positions,
+    Eigen::Ref<vector_t> velocities) const
+  {
+    assert(static_cast<size_t>(plannedPositions.size()) == info_.actuatedDofNum);
+    assert(static_cast<size_t>(plannedVelocities.size()) == info_.actuatedDofNum);
+    assert(static_cast<size_t>(positions.size()) == info_.actuatedDofNum);
+    assert(static_cast<size_t>(velocities.size()) == info_.actuatedDofNum);
+
+    positions = plannedPositions;
+    velocities = plannedVelocities;
+
+    // Contact flags of the WBC differ from the plan or the end effector searches for the ground
+    const contact_flags_t measuredJoints = (contactFlags_ ^ plannedContactFlags_) | searchFlags_;
+    if(measuredJoints.none()) return;
+
+    const auto measuredPositions = access_helper_functions::getJointPositions(stateMeasured_, info_);
+    const auto measuredVelocities = access_helper_functions::getJointVelocities(inputMeasured_, info_);
+    const auto accelerations = getJointAcceleration();
+    for(size_t i = 0; i < endEffectorJointIndices_.size(); ++i)
+    {
+      if(!measuredJoints[i]) continue;
+      for(const size_t joint: endEffectorJointIndices_[i])
+      {
+        velocities(joint) = measuredVelocities(joint) + accelerations(joint) * duration;
+        positions(joint) = measuredPositions(joint) + velocities(joint) * duration;
+      }
+    }
   }
 
   /******************************************************************************************************/
@@ -760,6 +854,10 @@ namespace legged_whole_body_control
         vector3_t acceleration = ff.asDiagonal() * accelerationFeedForward;
         acceleration += kp.asDiagonal() * (positionDesired - positionMeasured);
         acceleration += kd.asDiagonal() * (velocityDesired - velocityMeasured);
+        if(searchFlags_[i])
+        {
+          acceleration = getContactSearchAcceleration(i, acceleration, kd, velocityMeasured);
+        }
         // Swing trajectories are trajectories of end effector frames (sphere centers)
         a.block(3 * j, 0, 3, info_.generalizedCoordinatesNum) = threeDofFrameJacobians_.middleRows<3>(3 * i);
         b.segment(3 * j, 3) = acceleration - threeDofFrameAccelerationBiases_.segment<3>(3 * i);
@@ -805,6 +903,11 @@ namespace legged_whole_body_control
         acceleration.segment<3>(0) =  linearFf.asDiagonal() * accelerationFeedForward.segment<3>(0);
         acceleration.segment<3>(0) += linearKp.asDiagonal() * (positionDesired - positionMeasured);
         acceleration.segment<3>(0) += linearKd.asDiagonal() * velocityError.segment<3>(0);
+        if(searchFlags_[i])
+        {
+          acceleration.segment<3>(0) = getContactSearchAcceleration(i, acceleration.segment<3>(0), linearKd,
+            velocityMeasured.segment<3>(0));
+        }
 
         acceleration.segment<3>(3) =  angularFf.asDiagonal() * accelerationFeedForward.segment<3>(3);
         acceleration.segment<3>(3) += angularKp.asDiagonal() * orientationError;
@@ -824,10 +927,39 @@ namespace legged_whole_body_control
   /******************************************************************************************************/
   /******************************************************************************************************/
   /******************************************************************************************************/
+  vector3_t WbcBase::getContactSearchAcceleration(size_t i, const vector3_t& acceleration,
+    const vector3_t& derivativeGain, const vector3_t& velocityMeasured) const
+  {
+    const auto& search = settings_.contactSearchSettings;
+    if(!(search.velocity > 0.0))
+    {
+      return acceleration;
+    }
+    assert(terrainNormals_.size() > i);
+    const vector3_t& normal = terrainNormals_[i];
+
+    // Down along the normal until the maximum depth, then the end effector stops (velocity damping only)
+    const scalar_t velocity = search.velocity * searchDurations_[i] < search.maximumDepth ? search.velocity : 0.0;
+    const scalar_t normalGain = normal.dot(derivativeGain.cwiseProduct(normal));
+    return acceleration - normal * normal.dot(acceleration)
+      + normal * (normalGain * (-velocity - normal.dot(velocityMeasured)));
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
   Task WbcBase::formulateContactForceTrackingTask() const 
   {
-    const size_t numberOf6DofContacts = (contactFlags_ >> info_.numThreeDofContacts).count();
-    const size_t numberOf3DofContacts = contactFlags_.count() - numberOf6DofContacts;
+    // Contacts planned in swing (early touchdown, delayed lift off) have free forces, the plan has zero force.
+    // While an end effector searches for the ground, its planned force cannot be applied: with
+    // freeContactForces no force is tracked, so the contacts carry it (with tracking only about a half of it)
+    contact_flags_t trackedFlags = contactFlags_ & plannedContactFlags_;
+    if(settings_.contactSearchSettings.freeContactForces && searchFlags_.any())
+    {
+      trackedFlags.reset();
+    }
+    const size_t numberOf6DofContacts = (trackedFlags >> info_.numThreeDofContacts).count();
+    const size_t numberOf3DofContacts = trackedFlags.count() - numberOf6DofContacts;
 
     matrix_t a = matrix_t::Zero(3 * numberOf3DofContacts + 6 * numberOf6DofContacts,
       numberOfDecisionVariables_);
@@ -838,7 +970,7 @@ namespace legged_whole_body_control
     size_t j = 0;
     for (size_t i = 0; i < info_.numThreeDofContacts; ++i)
     {
-      if(contactFlags_[i])
+      if(trackedFlags[i])
       {
         a.block(3 * j, info_.generalizedCoordinatesNum + 3 * i, 3, 3) = matrix3_t::Identity();
         b.segment<3>(3 * j) = inputDesired_.segment<3>(3 * i);
@@ -851,7 +983,7 @@ namespace legged_whole_body_control
     for(size_t i =  info_.numThreeDofContacts; 
       i < info_.numThreeDofContacts +  info_.numSixDofContacts; ++i)
     {
-      if(contactFlags_[i])
+      if(trackedFlags[i])
       {
         const size_t startIndex = 6 * i - 3 * info_.numThreeDofContacts;
         a.block(6 * k + j, info_.generalizedCoordinatesNum + startIndex, 6, 6) = matrix6_t::Identity();
@@ -1071,6 +1203,26 @@ namespace legged_whole_body_control
         throw std::invalid_argument("[WbcBase]: Relaxed maximum torque rate must be finite and not smaller "
           "than maximum torque rate!");
       }
+    }
+
+    // Required: search for the ground of end effectors without the planned contact
+    const std::string searchName = fieldName + ".contactSearchSettings";
+    for(const std::string key: {".velocity", ".maximumDepth", ".freeContactForces"})
+    {
+      if(!pt.get_child_optional(searchName + key))
+      {
+        throw std::invalid_argument("[WbcBase]: contactSearchSettings" + key + " must be set!");
+      }
+    }
+    auto& search = settings.contactSearchSettings;
+    loadData::loadPtreeValue(pt, search.velocity, searchName + ".velocity", verbose);
+    loadData::loadPtreeValue(pt, search.maximumDepth, searchName + ".maximumDepth", verbose);
+    loadData::loadPtreeValue(pt, search.freeContactForces, searchName + ".freeContactForces", verbose);
+    if(!std::isfinite(search.velocity) || search.velocity < 0.0 || !std::isfinite(search.maximumDepth)
+      || search.maximumDepth < 0.0)
+    {
+      throw std::invalid_argument("[WbcBase]: Contact search velocity and maximum depth must be finite and not "
+        "negative!");
     }
 
     if(settings.useBaseTrackingTask)

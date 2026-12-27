@@ -189,3 +189,34 @@ TEST(LocomotionControllerTest, trotInPlace)
   }
   EXPECT_TRUE(swingPlanned);
 }
+
+// Foot planned in stance without measured contact searches for the ground until its contact is measured
+TEST(LocomotionControllerTest, contactSearch)
+{
+  LocomotionController controller(createSettings());
+  controller.reset(standingObservation(controller, 0.0));
+  EXPECT_TRUE(controller.getContactSearchFlags().none());
+
+  size_t searchingSteps = 0;
+  for(size_t k = 1; k <= 50; ++k)
+  {
+    auto observation = standingObservation(controller, 0.002 * k);
+    observation.contacts[0] = false;
+    const auto& command = controller.step(observation);
+    EXPECT_TRUE(command.jointTorques.allFinite());
+    EXPECT_TRUE(command.jointPositions.allFinite());
+    EXPECT_TRUE(command.jointVelocities.allFinite());
+    if(!command.followingPolicy) continue;
+
+    ++searchingSteps;
+    EXPECT_TRUE(controller.getContactSearchFlags()[0]) << "step " << k;
+    EXPECT_EQ(controller.getContactSearchFlags().count(), 1u) << "step " << k;
+    EXPECT_FALSE(controller.getContactFlags()[0]) << "step " << k;
+  }
+  EXPECT_GT(searchingSteps, 0u);
+
+  // Contact is measured again: no search
+  controller.step(standingObservation(controller, 0.102));
+  EXPECT_TRUE(controller.getContactSearchFlags().none());
+  EXPECT_EQ(controller.getContactFlags().count(), 4u);
+}
