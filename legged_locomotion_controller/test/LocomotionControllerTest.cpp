@@ -190,6 +190,22 @@ TEST(LocomotionControllerTest, trotInPlace)
   EXPECT_TRUE(swingPlanned);
 }
 
+// MPC solver with one thread (controllers of the training run in parallel threads) gives valid plans
+TEST(LocomotionControllerTest, mpcThreadNumber)
+{
+  auto settings = createSettings();
+  settings.mpcThreadNumber = 1;
+  LocomotionController controller(settings);
+  controller.reset(standingObservation(controller, 0.0));
+
+  for(size_t k = 0; k < 100; ++k)
+  {
+    const auto& command = controller.step(standingObservation(controller, 0.002 * k));
+    EXPECT_TRUE(command.jointTorques.allFinite()) << "step " << k;
+    EXPECT_FALSE(command.mpcDiverged) << "step " << k;
+  }
+}
+
 // Foot planned in stance without measured contact searches for the ground until its contact is measured
 TEST(LocomotionControllerTest, contactSearch)
 {

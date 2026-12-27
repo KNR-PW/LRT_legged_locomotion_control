@@ -97,6 +97,10 @@ namespace legged_locomotion_controller
 
         // Maximum number of MPC solves after reset() to get the first valid policy
         size_t maxInitialSolves = 100;
+
+        // Threads of the MPC solver (nThreads of the sqp or ddp settings of the task file), e.g. 1 when several
+        // controllers run in parallel threads (training), 0: number of the task file
+        size_t mpcThreadNumber = 0;
       };
 
       /** Measured robot state */

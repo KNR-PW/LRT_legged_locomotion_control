@@ -93,6 +93,38 @@ namespace legged_locomotion_rl
       using ActionNames = std::array<std::string, Definitions::ACTION_DIM>;
       using ObservationNames = std::array<std::string, Definitions::OBSERVATION_DIM>;
 
+      // Terms of the reward (class comment) in the order of getRewardTermNames(), weighted and with their signs
+      static constexpr size_t REWARD_TERM_NUMBER = 7;
+      using RewardTerms = std::array<ocs2::scalar_t, REWARD_TERM_NUMBER>;
+      using RewardTermNames = std::array<std::string, REWARD_TERM_NUMBER>;
+
+      /** Statistics of an episode from its reset (of an ended episode until the next reset) */
+      struct EpisodeStatistics
+      {
+        // Name of the start place of the episode
+        std::string startPlace;
+
+        // Steps (decisions) of the episode
+        size_t decisions = 0;
+
+        // Sum of the rewards of the steps and sums of their terms
+        ocs2::scalar_t reward = 0.0;
+        RewardTerms rewardTerms{};
+
+        // Diverged MPC solutions
+        size_t mpcDivergences = 0;
+
+        // Means over controller steps of the norms of base velocity errors (commanded - measured, base frame)
+        // [m/s], [rad/s]
+        ocs2::scalar_t linearVelocityError = 0.0;
+        ocs2::scalar_t angularVelocityError = 0.0;
+
+        // Episode ended by a termination (fall, controller failure) and its reason, otherwise it was not ended
+        // or was truncated (time limit of the caller)
+        bool terminated = false;
+        std::string terminationReason;
+      };
+
       /**
        * @param [in] settings: environment settings
        * @param [in] controllerSettings: settings of the MPC and WBC
@@ -123,6 +155,18 @@ namespace legged_locomotion_rl
 
       /** Reward of the last step */
       ocs2::scalar_t getReward() const { return reward_; }
+
+      /** Terms of the reward of the last step, their sum is getReward() */
+      const RewardTerms& getRewardTerms() const { return rewardTerms_; }
+
+      /**
+       * Names of the reward terms: "linear_velocity", "angular_velocity", "energy", "torque", "action_rate",
+       * "mpc_divergence", "termination"
+       */
+      static const RewardTermNames& getRewardTermNames();
+
+      /** Statistics of the current episode (of the ended one until the next reset) */
+      const EpisodeStatistics& getEpisodeStatistics() const { return episodeStatistics_; }
 
       /** Episode ended in the last step or reset (robot fell, controller failed) */
       bool isTerminated() const { return terminated_; }
@@ -192,6 +236,9 @@ namespace legged_locomotion_rl
       // Height of the base above the ground under it
       ocs2::scalar_t getBaseHeight() const;
 
+      // Adds the last step to the statistics of the episode
+      void updateEpisodeStatistics();
+
       const Settings settings_;
       legged_locomotion_controller::LocomotionController controller_;
       std::unique_ptr<Simulator> simulator_;
@@ -225,8 +272,9 @@ namespace legged_locomotion_rl
       bool firstDecision_ = true;
       ocs2::vector_t jointTorques_;
 
-      // Sum of the reward terms of the controller steps of the current decision
-      ocs2::scalar_t rewardSum_ = 0.0;
+      // Sums of the reward terms of the controller steps of the current decision (terms of the measured state,
+      // the others are zero)
+      RewardTerms rewardTermSums_{};
       size_t rewardSteps_ = 0;
 
       // Diverged MPC solutions of the current decision and in a row
@@ -234,8 +282,15 @@ namespace legged_locomotion_rl
       size_t consecutiveMpcDivergences_ = 0;
 
       ocs2::scalar_t reward_ = 0.0;
+      RewardTerms rewardTerms_{};
       bool terminated_ = false;
       std::string terminationReason_;
+
+      // Statistics of the episode, sums of the base velocity errors of its controller steps
+      EpisodeStatistics episodeStatistics_;
+      ocs2::scalar_t linearVelocityErrorSum_ = 0.0;
+      ocs2::scalar_t angularVelocityErrorSum_ = 0.0;
+      size_t episodeControlSteps_ = 0;
   };
 
 } // namespace legged_locomotion_rl

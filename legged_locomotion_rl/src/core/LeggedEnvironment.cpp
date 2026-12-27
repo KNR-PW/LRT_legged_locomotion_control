@@ -54,6 +54,16 @@ namespace legged_locomotion_rl
 
     const std::array<std::string, 3> axes = {"x", "y", "z"};
 
+    // Reward terms in the order of getRewardTermNames()
+    constexpr size_t LINEAR_VELOCITY_TERM = 0;
+    constexpr size_t ANGULAR_VELOCITY_TERM = 1;
+    constexpr size_t ENERGY_TERM = 2;
+    constexpr size_t TORQUE_TERM = 3;
+    constexpr size_t ACTION_RATE_TERM = 4;
+    constexpr size_t MPC_DIVERGENCE_TERM = 5;
+    constexpr size_t TERMINATION_TERM = 6;
+    static_assert(TERMINATION_TERM + 1 == LeggedEnvironment::REWARD_TERM_NUMBER);
+
     LeggedEnvironment::ActionNames createActionNames(const std::vector<std::string>& endEffectorNames)
     {
       LeggedEnvironment::ActionNames names;
@@ -214,11 +224,22 @@ namespace legged_locomotion_rl
   /******************************************************************************************************/
   /******************************************************************************************************/
   /******************************************************************************************************/
+  const LeggedEnvironment::RewardTermNames& LeggedEnvironment::getRewardTermNames()
+  {
+    static const RewardTermNames names = {"linear_velocity", "angular_velocity", "energy", "torque", "action_rate",
+      "mpc_divergence", "termination"};
+    return names;
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
   void LeggedEnvironment::reset(const UniformDistribution& uniform)
   {
     terminated_ = false;
     terminationReason_.clear();
     reward_ = 0.0;
+    rewardTerms_.fill(0.0);
     previousAction_.fill(0.0);
     firstDecision_ = true;
     jointTorques_.setZero();
@@ -273,9 +294,18 @@ namespace legged_locomotion_rl
     nextPushTime_ = simulator_->getState().time
       + uniform(settings_.minimumTimeBetweenPushes, settings_.maximumTimeBetweenPushes);
 
-    rewardSum_ = 0.0;
+    rewardTermSums_.fill(0.0);
     rewardSteps_ = 0;
     mpcDivergences_ = 0;
+
+    // Robot can fall while it stands on joint controllers
+    episodeStatistics_ = EpisodeStatistics();
+    episodeStatistics_.startPlace = startPlace.name;
+    episodeStatistics_.terminated = terminated_;
+    episodeStatistics_.terminationReason = terminationReason_;
+    linearVelocityErrorSum_ = 0.0;
+    angularVelocityErrorSum_ = 0.0;
+    episodeControlSteps_ = 0;
 
     updateObservation(uniform);
   }
@@ -288,7 +318,11 @@ namespace legged_locomotion_rl
     // Episode already ended (e.g. robot fell while standing after reset)
     if(terminated_)
     {
-      reward_ = -settings_.terminationPenalty;
+      rewardTerms_.fill(0.0);
+      rewardTerms_[TERMINATION_TERM] = -settings_.terminationPenalty;
+      reward_ = rewardTerms_[TERMINATION_TERM];
+      mpcDivergences_ = 0;
+      updateEpisodeStatistics();
       return;
     }
 
@@ -309,7 +343,7 @@ namespace legged_locomotion_rl
 
     applyAction(appliedAction);
 
-    rewardSum_ = 0.0;
+    rewardTermSums_.fill(0.0);
     rewardSteps_ = 0;
     mpcDivergences_ = 0;
     for(size_t k = 0; k < controlStepsPerDecision_; ++k)
@@ -324,10 +358,18 @@ namespace legged_locomotion_rl
       actionRate += change * change;
     }
 
-    reward_ = (rewardSteps_ > 0 ? rewardSum_ / static_cast<scalar_t>(rewardSteps_) : 0.0)
-      - settings_.actionRateWeight * actionRate
-      - settings_.mpcDivergencePenalty * static_cast<scalar_t>(mpcDivergences_)
-      - (terminated_ ? settings_.terminationPenalty : 0.0);
+    // Terms of the measured states are means over the controller steps of the decision
+    for(size_t i = 0; i < REWARD_TERM_NUMBER; ++i)
+    {
+      rewardTerms_[i] = rewardSteps_ > 0 ? rewardTermSums_[i] / static_cast<scalar_t>(rewardSteps_) : 0.0;
+    }
+    rewardTerms_[ACTION_RATE_TERM] = -settings_.actionRateWeight * actionRate;
+    rewardTerms_[MPC_DIVERGENCE_TERM] = -settings_.mpcDivergencePenalty * static_cast<scalar_t>(mpcDivergences_);
+    rewardTerms_[TERMINATION_TERM] = terminated_ ? -settings_.terminationPenalty : 0.0;
+    reward_ = 0.0;
+    for(const scalar_t term: rewardTerms_) reward_ += term;
+
+    updateEpisodeStatistics();
 
     previousAction_ = appliedAction;
 
@@ -599,11 +641,17 @@ namespace legged_locomotion_rl
     const vector3_t angularVelocityError = vector3_t(0.0, 0.0, command_[2]) - state.baseAngularVelocity;
     const vector_t jointPowers = jointTorques_.cwiseProduct(state.jointVelocities);
 
-    rewardSum_ += settings_.linearVelocityWeight * std::exp(-linearVelocityError.squaredNorm())
-      + settings_.angularVelocityWeight * std::exp(-angularVelocityError.squaredNorm())
-      - settings_.energyWeight * jointPowers.squaredNorm()
-      - settings_.torqueWeight * jointTorques_.squaredNorm();
+    rewardTermSums_[LINEAR_VELOCITY_TERM] += settings_.linearVelocityWeight
+      * std::exp(-linearVelocityError.squaredNorm());
+    rewardTermSums_[ANGULAR_VELOCITY_TERM] += settings_.angularVelocityWeight
+      * std::exp(-angularVelocityError.squaredNorm());
+    rewardTermSums_[ENERGY_TERM] -= settings_.energyWeight * jointPowers.squaredNorm();
+    rewardTermSums_[TORQUE_TERM] -= settings_.torqueWeight * jointTorques_.squaredNorm();
     ++rewardSteps_;
+
+    linearVelocityErrorSum_ += linearVelocityError.norm();
+    angularVelocityErrorSum_ += angularVelocityError.norm();
+    ++episodeControlSteps_;
 
     return true;
   }
@@ -656,6 +704,25 @@ namespace legged_locomotion_rl
   {
     const vector3_t& position = simulator_->getState().basePosition;
     return position.z() - getGroundHeight(simulator_->getTerrain(), position.head<2>());
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  void LeggedEnvironment::updateEpisodeStatistics()
+  {
+    auto& statistics = episodeStatistics_;
+    ++statistics.decisions;
+    statistics.reward += reward_;
+    for(size_t i = 0; i < REWARD_TERM_NUMBER; ++i) statistics.rewardTerms[i] += rewardTerms_[i];
+    statistics.mpcDivergences += mpcDivergences_;
+    if(episodeControlSteps_ > 0)
+    {
+      statistics.linearVelocityError = linearVelocityErrorSum_ / static_cast<scalar_t>(episodeControlSteps_);
+      statistics.angularVelocityError = angularVelocityErrorSum_ / static_cast<scalar_t>(episodeControlSteps_);
+    }
+    statistics.terminated = terminated_;
+    statistics.terminationReason = terminationReason_;
   }
 
 } // namespace legged_locomotion_rl

@@ -1,0 +1,31 @@
+; Runtime settings of the training (train_sac), every value is required. Compile time parameters are the CMake
+; options of the package: RL_ENVIRONMENT_NUMBER (parallel environments, default 2), RL_EPISODE_STEP_LIMIT
+; (decisions of an episode, 200), RL_REPLAY_BUFFER_CAPACITY (transitions of every environment, 100000),
+; RL_HIDDEN_DIM (256), RL_LAYER_NUMBER (3), RL_BATCH_SIZE (32), RL_WARMUP_STEPS (100), e.g.
+; colcon build --packages-select legged_locomotion_rl --cmake-args -DRL_ENVIRONMENT_NUMBER=4
+training_settings
+{
+  ; Steps of the training loop, one step is one decision (0.1 s) of every environment: 100000 steps with 2
+  ; environments are 2 x 10000 s of simulation, about 3 h with the MPC at ~0.85 s of CPU per simulated second
+  stepLimit               100000
+
+  ; Evaluation of the deterministic policy (mean action, no exploration) every evaluationInterval steps and after
+  ; the last step: evaluationEpisodes episodes, RL_ENVIRONMENT_NUMBER of them in parallel (an episode of 200
+  ; decisions takes ~20 s), the same episodes in every evaluation. 0: no evaluations
+  evaluationInterval      5000
+  evaluationEpisodes      4
+
+  ; Actor checkpoint (checkpoints/step_<step>/actor.tar) every checkpointInterval steps, 0: only the last
+  ; checkpoint and the best one of the evaluations
+  checkpointInterval      10000
+
+  ; Row of training.csv (entropy coefficient, critic loss) and a progress line every logInterval steps
+  logInterval             100
+
+  ; Seed of the networks, the exploration and the training environments
+  seed                    0
+
+  ; Threads of the MPC solver of every environment (environments run in parallel threads), overrides the
+  ; nThreads of task.info, 0: threads of task.info
+  mpcThreadNumber         1
+}

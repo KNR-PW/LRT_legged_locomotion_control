@@ -359,13 +359,22 @@ namespace legged_locomotion_controller
 
     if(modelSettings.algorithm == "DDP")
     {
-      mpcPtr = std::make_unique<GaussNewtonDDP_MPC>(mpcSettings, leggedInterfacePtr->ddpSettings(),
-        leggedInterfacePtr->getRollout(), optimalProblem, initializer);
+      auto ddpSettings = leggedInterfacePtr->ddpSettings();
+      if(settings.mpcThreadNumber > 0)
+      {
+        ddpSettings.nThreads_ = settings.mpcThreadNumber;
+      }
+      mpcPtr = std::make_unique<GaussNewtonDDP_MPC>(mpcSettings, ddpSettings, leggedInterfacePtr->getRollout(),
+        optimalProblem, initializer);
     }
     else if(modelSettings.algorithm == "SQP")
     {
-      mpcPtr = std::make_unique<SqpMpc>(mpcSettings, leggedInterfacePtr->sqpSettings(), optimalProblem,
-        initializer);
+      auto sqpSettings = leggedInterfacePtr->sqpSettings();
+      if(settings.mpcThreadNumber > 0)
+      {
+        sqpSettings.nThreads = settings.mpcThreadNumber;
+      }
+      mpcPtr = std::make_unique<SqpMpc>(mpcSettings, sqpSettings, optimalProblem, initializer);
     }
     else
     {

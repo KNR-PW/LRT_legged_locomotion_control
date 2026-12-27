@@ -638,3 +638,99 @@ TEST(LeggedEnvironmentTest, controlStepCallback)
   environment.step(action, midpoint);
   EXPECT_EQ(times.size(), stepNumber);
 }
+
+// Reward terms of a step sum to its reward, statistics of the episode sum its steps and are cleared by a reset
+TEST(LeggedEnvironmentTest, episodeStatistics)
+{
+  auto settings = loadLeggedEnvironmentSettings(ENVIRONMENT_CONFIG_FILE, "legged_environment_settings", false);
+  settings.settleDuration = 0.0;
+  settings.minimumShortPushForce = settings.maximumShortPushForce = 0.0;
+  settings.minimumLongPushForce = settings.maximumLongPushForce = 0.0;
+  const LocomotionController controller(createControllerSettings());
+  LeggedEnvironment environment(settings, createControllerSettings(), createSimulator(controller));
+
+  const auto& names = LeggedEnvironment::getRewardTermNames();
+  ASSERT_EQ(names.size(), LeggedEnvironment::REWARD_TERM_NUMBER);
+  EXPECT_EQ(names.front(), "linear_velocity");
+  EXPECT_EQ(names.back(), "termination");
+
+  const auto midpoint = [](scalar_t minimum, scalar_t maximum) {return 0.5 * (minimum + maximum);};
+  environment.reset(midpoint);
+  ASSERT_FALSE(environment.isTerminated()) << environment.getTerminationReason();
+  EXPECT_EQ(environment.getEpisodeStatistics().decisions, 0u);
+  EXPECT_EQ(environment.getEpisodeStatistics().startPlace, environment.getStartPlace().name);
+
+  LeggedEnvironment::Action action;
+  action.fill(0.0);
+  scalar_t rewardSum = 0.0;
+  LeggedEnvironment::RewardTerms termSums{};
+  size_t divergences = 0;
+  for(size_t k = 0; k < 3; ++k)
+  {
+    environment.step(action, midpoint);
+    ASSERT_FALSE(environment.isTerminated()) << environment.getTerminationReason();
+    const auto& terms = environment.getRewardTerms();
+    scalar_t termSum = 0.0;
+    for(size_t i = 0; i < terms.size(); ++i)
+    {
+      termSum += terms[i];
+      termSums[i] += terms[i];
+      // Velocity tracking terms are rewards, the others are penalties
+      if(i < 2) EXPECT_GE(terms[i], 0.0) << names[i];
+      else EXPECT_LE(terms[i], 0.0) << names[i];
+    }
+    EXPECT_NEAR(termSum, environment.getReward(), 1e-12);
+    EXPECT_GT(terms[0], 0.0);
+    EXPECT_DOUBLE_EQ(terms.back(), 0.0);
+    rewardSum += environment.getReward();
+    divergences += environment.getMpcDivergences();
+  }
+
+  const auto& statistics = environment.getEpisodeStatistics();
+  EXPECT_EQ(statistics.decisions, 3u);
+  EXPECT_NEAR(statistics.reward, rewardSum, 1e-9);
+  for(size_t i = 0; i < termSums.size(); ++i) EXPECT_NEAR(statistics.rewardTerms[i], termSums[i], 1e-9) << names[i];
+  EXPECT_EQ(statistics.mpcDivergences, divergences);
+  // Robot stands (no simulation): the velocity error is the norm of the command
+  const auto& command = environment.getCommand();
+  EXPECT_NEAR(statistics.linearVelocityError, std::hypot(command[0], command[1]), 1e-9);
+  EXPECT_NEAR(statistics.angularVelocityError, std::abs(command[2]), 1e-9);
+  EXPECT_FALSE(statistics.terminated);
+  EXPECT_TRUE(statistics.terminationReason.empty());
+
+  environment.reset(midpoint);
+  EXPECT_EQ(environment.getEpisodeStatistics().decisions, 0u);
+  EXPECT_DOUBLE_EQ(environment.getEpisodeStatistics().reward, 0.0);
+
+  // Robot below the minimum height while it stands after the reset: the step only has the termination penalty
+  settings.settleDuration = 0.1;
+  settings.minimumBaseHeight = settings.initialBaseHeight + 1.0;
+  LeggedEnvironment fallingEnvironment(settings, createControllerSettings(), createSimulator(controller));
+  fallingEnvironment.reset(midpoint);
+  ASSERT_TRUE(fallingEnvironment.isTerminated());
+  EXPECT_TRUE(fallingEnvironment.getEpisodeStatistics().terminated);
+  fallingEnvironment.step(action, midpoint);
+  EXPECT_DOUBLE_EQ(fallingEnvironment.getReward(), -settings.terminationPenalty);
+  EXPECT_DOUBLE_EQ(fallingEnvironment.getRewardTerms().back(), -settings.terminationPenalty);
+  const auto& fallStatistics = fallingEnvironment.getEpisodeStatistics();
+  EXPECT_EQ(fallStatistics.decisions, 1u);
+  EXPECT_DOUBLE_EQ(fallStatistics.reward, -settings.terminationPenalty);
+  EXPECT_TRUE(fallStatistics.terminated);
+  EXPECT_EQ(fallStatistics.terminationReason, "base below the minimum height");
+
+  // Robot falls in the first controller step of a decision: the termination penalty is a term of its reward
+  settings.settleDuration = 0.0;
+  LeggedEnvironment decisionFallEnvironment(settings, createControllerSettings(), createSimulator(controller));
+  decisionFallEnvironment.reset(midpoint);
+  ASSERT_FALSE(decisionFallEnvironment.isTerminated());
+  decisionFallEnvironment.step(action, midpoint);
+  ASSERT_TRUE(decisionFallEnvironment.isTerminated());
+  const auto& fallTerms = decisionFallEnvironment.getRewardTerms();
+  scalar_t fallTermSum = 0.0;
+  for(const scalar_t term: fallTerms) fallTermSum += term;
+  EXPECT_DOUBLE_EQ(fallTerms.back(), -settings.terminationPenalty);
+  EXPECT_NEAR(fallTermSum, decisionFallEnvironment.getReward(), 1e-12);
+  EXPECT_LE(decisionFallEnvironment.getReward(), -settings.terminationPenalty);
+  EXPECT_TRUE(decisionFallEnvironment.getEpisodeStatistics().terminated);
+  EXPECT_EQ(decisionFallEnvironment.getEpisodeStatistics().decisions, 1u);
+}

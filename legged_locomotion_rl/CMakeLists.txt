@@ -46,6 +46,31 @@ set(WBC_CONFIG_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/../legged_whole_body_contr
 # Scene of the training (scripts/generate_terrain_scene.py), the small scene flat_stairs.xml is used by tests
 set(TRAINING_SCENE_FILE "${CMAKE_CURRENT_SOURCE_DIR}/config/mujoco/terrain_grid.xml")
 
+# Compile time parameters of the SAC training (types of RLtools), runtime ones are in config/training.info:
+# environments stepped in parallel threads (also in evaluations), decisions of an episode, transitions of the
+# replay buffer of every environment, width and number of layers (with the output layer) of the actor and the
+# critics, batch of every training step, steps with random actions before the policy acts and is trained
+set(RL_ENVIRONMENT_NUMBER 2 CACHE STRING "Parallel environments of the SAC training")
+set(RL_EPISODE_STEP_LIMIT 200 CACHE STRING "Decisions of an episode of the SAC training")
+set(RL_REPLAY_BUFFER_CAPACITY 100000 CACHE STRING "Replay buffer transitions of every environment")
+set(RL_HIDDEN_DIM 256 CACHE STRING "Width of the hidden layers of the actor and the critics")
+set(RL_LAYER_NUMBER 3 CACHE STRING "Layers of the actor and the critics (with the output layer)")
+set(RL_BATCH_SIZE 32 CACHE STRING "Batch of every training step of the actor and the critics")
+set(RL_WARMUP_STEPS 100 CACHE STRING "Steps with random actions before the training, at least the batch")
+set(RL_TRAINING_DEFINITIONS
+  RL_ENVIRONMENT_NUMBER=${RL_ENVIRONMENT_NUMBER}
+  RL_EPISODE_STEP_LIMIT=${RL_EPISODE_STEP_LIMIT}
+  RL_REPLAY_BUFFER_CAPACITY=${RL_REPLAY_BUFFER_CAPACITY}
+  RL_HIDDEN_DIM=${RL_HIDDEN_DIM}
+  RL_LAYER_NUMBER=${RL_LAYER_NUMBER}
+  RL_BATCH_SIZE=${RL_BATCH_SIZE}
+  RL_WARMUP_STEPS=${RL_WARMUP_STEPS}
+)
+
+# RLtools headers have many unused variables and typedefs
+set(RL_TOOLS_COMPILE_OPTIONS -Wno-unused-parameter -Wno-unused-variable -Wno-unused-local-typedefs
+  -Wno-unused-but-set-variable)
+
 ###########
 ## Build ##
 ###########
@@ -55,6 +80,8 @@ add_library(${PROJECT_NAME}
   src/core/LeggedEnvironment.cpp
   src/core/LeggedEnvironmentSettings.cpp
   src/core/TerrainSampling.cpp
+  src/core/TrainingLog.cpp
+  src/core/TrainingSettings.cpp
 )
 
 target_include_directories(${PROJECT_NAME}
@@ -94,13 +121,13 @@ target_compile_definitions(train_sac PRIVATE
   RL_TOOLS_BACKEND_DISABLE_BLAS
   RL_TOOLS_DISABLE_HDF5
   RL_TOOLS_DISABLE_TENSORBOARD
+  ${RL_TRAINING_DEFINITIONS}
+  TRAINING_CONFIG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/training.info"
   ENVIRONMENT_CONFIG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/legged_environment.info"
   MPC_CONFIG_DIRECTORY="${MPC_CONFIG_DIRECTORY}"
   WBC_CONFIG_DIRECTORY="${WBC_CONFIG_DIRECTORY}"
 )
-# RLtools headers have many unused variables and typedefs
-target_compile_options(train_sac PRIVATE -Wno-unused-parameter -Wno-unused-variable -Wno-unused-local-typedefs
-  -Wno-unused-but-set-variable)
+target_compile_options(train_sac PRIVATE ${RL_TOOLS_COMPILE_OPTIONS})
 
 if(MUJOCO_FOUND)
   target_link_libraries(train_sac ${PROJECT_NAME}_mujoco)
@@ -159,6 +186,11 @@ install(
   DESTINATION share/${PROJECT_NAME}
 )
 
+# Plots of a training (ros2 run legged_locomotion_rl plot_training.py <training directory>)
+install(PROGRAMS scripts/plot_training.py
+  DESTINATION lib/${PROJECT_NAME}
+)
+
 ament_export_dependencies(${THIS_PACKAGE_DEPENDS})
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 
@@ -179,6 +211,25 @@ if(BUILD_TESTING)
   )
   ament_target_dependencies(${PROJECT_NAME}_test ${THIS_PACKAGE_DEPENDS})
   target_link_libraries(${PROJECT_NAME}_test ${PROJECT_NAME})
+
+  # Training (RLtools) with a small network and short episodes
+  ament_add_gtest(${PROJECT_NAME}_TrainingTest
+    test/TrainingTest.cpp
+    TIMEOUT 900
+  )
+  target_include_directories(${PROJECT_NAME}_TrainingTest PRIVATE "${RL_TOOLS_INCLUDE_DIR}")
+  target_compile_definitions(${PROJECT_NAME}_TrainingTest PRIVATE
+    RL_TOOLS_BACKEND_DISABLE_BLAS
+    RL_TOOLS_DISABLE_HDF5
+    RL_TOOLS_DISABLE_TENSORBOARD
+    TRAINING_CONFIG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/training.info"
+    ENVIRONMENT_CONFIG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/config/legged_environment.info"
+    MPC_CONFIG_DIRECTORY="${MPC_CONFIG_DIRECTORY}"
+    WBC_CONFIG_DIRECTORY="${WBC_CONFIG_DIRECTORY}"
+  )
+  target_compile_options(${PROJECT_NAME}_TrainingTest PRIVATE ${RL_TOOLS_COMPILE_OPTIONS})
+  ament_target_dependencies(${PROJECT_NAME}_TrainingTest ${THIS_PACKAGE_DEPENDS})
+  target_link_libraries(${PROJECT_NAME}_TrainingTest ${PROJECT_NAME} Threads::Threads)
 
   if(MUJOCO_FOUND)
     foreach(Test IN ITEMS MujocoSimulatorTest MujocoEnvironmentTest)
