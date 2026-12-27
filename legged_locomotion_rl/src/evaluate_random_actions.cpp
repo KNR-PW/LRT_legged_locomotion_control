@@ -22,6 +22,7 @@
  * actions make the robot fall and checks the MPC, the WBC and the simulator in many short episodes.
  * Usage: evaluate_random_actions [environment number] [episodes of every environment] [action groups] [seed]
  *   [decisions between phase changes] [action filter factor] [MPC config directory] [robustness] [scene]
+ *   [simulator config file] [end effector history] [WBC config file]
  *  - environments run in parallel threads,
  *  - action groups: comma separated gait (stepping frequency, swing ratio), phases, gaits (phase offsets of a random
  *    gait of Meldog: trot, pace, bound or walk), swing, wrench, or none or all (without gaits).
@@ -33,7 +34,11 @@
  *    e.g. a copy with another maximum phase offset rate,
  *  - robustness: on (default, settings of the configs) or off: nominal simulator model, no pushes, constant
  *    velocity command of an episode and no observation noise (as before these features),
- *  - scene: MJCF file of the MuJoCo scene (default: the training scene, e.g. config/mujoco/flat_stairs.xml).
+ *  - scene: MJCF file of the MuJoCo scene (default: the training scene, e.g. config/mujoco/flat_stairs.xml),
+ *  - simulator config file (default: config/mujoco_simulator.info), e.g. a copy with other terrain thresholds,
+ *  - end effector history: duration [s] of the end effector states printed before every fall (every 0.01 s,
+ *    default 0: none), see EndEffectorHistory,
+ *  - WBC config file (default: legged_wbc.info of the robot), e.g. a copy without the search for the ground.
  * Prints the last decisions of every episode that ended before the time limit (FALL), a summary (RESULT) and falls
  * of every leg layout (LAYOUT: end effectors with the same phase offset) and change of the leg layout (CHANGE).
  */
@@ -41,9 +46,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <exception>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -53,8 +60,13 @@
 #include <thread>
 #include <vector>
 
+#include <terrain_model/core/TerrainModel.hpp>
+#include <terrain_model/core/TerrainPlane.hpp>
+#include <terrain_model/core/Types.hpp>
+
 #include <legged_locomotion_rl/core/LeggedEnvironment.hpp>
 #include <legged_locomotion_rl/core/LeggedEnvironmentSettings.hpp>
+#include <legged_locomotion_rl/mujoco/MujocoScene.hpp>
 #include <legged_locomotion_rl/mujoco/MujocoSimulator.hpp>
 #include <legged_locomotion_rl/mujoco/MujocoSimulatorSettings.hpp>
 
@@ -174,6 +186,135 @@ namespace
     return elements;
   }
 
+  /**
+   * States of the end effectors at the control rate (sampled every 0.01 s) for the last duration of an episode,
+   * one line per sample: base height above the terrain of the scene [m], number of actuators at their torque
+   * limits, then for every end effector:
+   *  - contact flags planned by the MPC, used by the WBC and measured (1: contact), then 1 when the end effector
+   *    searches for the ground (planned contact without measured contact),
+   *  - normal forces planned by the MPC (vertical, point contacts only) and measured [N],
+   *  - clearance: height of the lowest point of the end effector geom (of its bounding sphere if it is not
+   *    a sphere) above the terrain of the scene [m],
+   *  - terrain error: height of the MPC terrain plane under the end effector minus the height of the scene [m],
+   *  - time to the planned touchdown [s] ("-": in contact).
+   */
+  class EndEffectorHistory
+  {
+    public:
+      EndEffectorHistory(const LeggedEnvironment& environment, double duration):
+        environment_(environment), duration_(duration),
+        simulator_(dynamic_cast<const MujocoSimulator*>(&environment.getSimulator()))
+      {
+        if(simulator_ == nullptr)
+        {
+          throw std::invalid_argument("End effector history needs the MuJoCo simulator!");
+        }
+        const mjModel& model = simulator_->getModel();
+        for(const auto& name: simulator_->getEndEffectorNames())
+        {
+          geoms_.push_back(mj_name2id(&model, mjOBJ_GEOM, name.c_str()));
+        }
+        for(const auto& name: simulator_->getJointNames())
+        {
+          joints_.push_back(mj_name2id(&model, mjOBJ_JOINT, name.c_str()));
+        }
+      }
+
+      // New episode
+      void clear()
+      {
+        lines_.clear();
+        nextTime_ = -std::numeric_limits<double>::infinity();
+      }
+
+      // Called after every control step
+      void record()
+      {
+        const auto& state = simulator_->getState();
+        if(state.time < nextTime_ - 1e-9) return;
+        nextTime_ = state.time + samplePeriod;
+
+        const auto& controller = environment_.getController();
+        const mjModel& model = simulator_->getModel();
+        const mjData& data = simulator_->getData();
+        const MujocoScene& scene = simulator_->getScene();
+
+        // Actuators at their limits (scaled by the motor strengths)
+        const auto& actuatorTorques = simulator_->getAppliedActuatorTorques();
+        const auto& strengths = simulator_->getMotorStrengths();
+        size_t saturated = 0;
+        for(size_t i = 0; i < joints_.size(); ++i)
+        {
+          const double lower = strengths[i] * model.jnt_actfrcrange[2 * joints_[i]];
+          const double upper = strengths[i] * model.jnt_actfrcrange[2 * joints_[i] + 1];
+          if(actuatorTorques(i) <= lower + 1e-6 || actuatorTorques(i) >= upper - 1e-6) ++saturated;
+        }
+
+        const auto& plannedFlags = controller.getPlannedContactFlags();
+        const auto& wbcFlags = controller.getContactFlags();
+        const auto& searchFlags = controller.getContactSearchFlags();
+        const auto& timesToTouchdown = controller.getTimesToTouchdown();
+        const auto& desiredInput = controller.getDesiredInput();
+        const auto& normalForces = simulator_->getEndEffectorNormalForces();
+        const bool pointContacts = static_cast<size_t>(desiredInput.size()) ==
+          3 * geoms_.size() + joints_.size();
+
+        std::ostringstream line;
+        line << std::fixed << std::setprecision(3) << "    " << state.time << " s: h "
+          << state.basePosition.z() - scene.getTerrainHeight(state.basePosition.x(), state.basePosition.y())
+          << " saturated " << saturated;
+        for(size_t i = 0; i < geoms_.size(); ++i)
+        {
+          const int geom = geoms_[i];
+          const mjtNum* center = data.geom_xpos + 3 * geom;
+          const double radius = model.geom_type[geom] == mjGEOM_SPHERE ? model.geom_size[3 * geom] :
+            model.geom_rbound[geom];
+          const double sceneHeight = scene.getTerrainHeight(center[0], center[1]);
+
+          // Height of the MPC terrain plane at the end effector
+          const terrain_model::vector3_t position(center[0], center[1], center[2]);
+          const auto plane = simulator_->getTerrain().getLocalTerrainAtPositionInWorldAlongGravity(position);
+          const terrain_model::vector3_t normal = plane.getSurfaceNormalInWorld();
+          const terrain_model::vector3_t& point = plane.getPosition();
+          const double planeHeight = point.z() - (normal.x() * (center[0] - point.x())
+            + normal.y() * (center[1] - point.y())) / normal.z();
+
+          line << " | " << simulator_->getEndEffectorNames()[i] << " " << plannedFlags[i] << wbcFlags[i]
+            << state.contacts[i] << searchFlags[i] << " F " << std::setprecision(0)
+            << (pointContacts ? desiredInput(3 * i + 2) : std::numeric_limits<double>::quiet_NaN()) << "/"
+            << normalForces[i] << std::setprecision(3) << " c " << center[2] - radius - sceneHeight << " e "
+            << planeHeight - sceneHeight << " td ";
+          if(std::isfinite(timesToTouchdown[i]))
+          {
+            line << timesToTouchdown[i];
+          }
+          else
+          {
+            line << "-";
+          }
+        }
+
+        lines_.emplace_back(state.time, line.str());
+        while(!lines_.empty() && lines_.front().first < state.time - duration_) lines_.pop_front();
+      }
+
+      void print(std::ostream& stream) const
+      {
+        for(const auto& [time, line]: lines_) stream << line << "\n";
+      }
+
+    private:
+      static constexpr double samplePeriod = 0.01;
+
+      const LeggedEnvironment& environment_;
+      const double duration_;
+      const MujocoSimulator* const simulator_;
+      std::vector<int> geoms_;
+      std::vector<int> joints_;
+      std::deque<std::pair<double, std::string>> lines_;
+      double nextTime_ = -std::numeric_limits<double>::infinity();
+  };
+
   // Nominal simulator model, no pushes, one velocity command per episode, no observation noise
   void disableRobustness(LeggedEnvironmentSettings& settings, MujocoSimulatorSettings& simulatorSettings)
   {
@@ -194,8 +335,15 @@ namespace
   }
 
   Results runEpisodes(LeggedEnvironment& environment, size_t episodes, const std::vector<size_t>& randomElements,
-    bool randomGaits, size_t phaseChangeDecisions, unsigned seed)
+    bool randomGaits, size_t phaseChangeDecisions, unsigned seed, double endEffectorHistoryDuration)
   {
+    std::unique_ptr<EndEffectorHistory> endEffectorHistory;
+    if(endEffectorHistoryDuration > 0.0)
+    {
+      endEffectorHistory = std::make_unique<EndEffectorHistory>(environment, endEffectorHistoryDuration);
+      environment.setControlStepCallback([&endEffectorHistory]() { endEffectorHistory->record(); });
+    }
+
     const auto& endEffectorNames = environment.getController().getEndEffectorNames();
     const auto gaits = randomGaits ? getMeldogGaits(endEffectorNames) : std::vector<std::vector<double>>();
 
@@ -209,6 +357,10 @@ namespace
     for(size_t episode = 0; episode < episodes; ++episode)
     {
       environment.reset(uniform);
+      if(endEffectorHistory)
+      {
+        endEffectorHistory->clear();
+      }
 
       // Trot of Meldog: diagonal pairs of end effectors are (0, 3) and (1, 2)
       LeggedEnvironment::Action action;
@@ -294,6 +446,12 @@ namespace
           << environment.getCommand()[0] << " " << environment.getCommand()[1] << " " << environment.getCommand()[2]
           << ": " << environment.getTerminationReason() << "\n";
         for(size_t i = lines.size() > 12 ? lines.size() - 12 : 0; i < lines.size(); ++i) report << lines[i] << "\n";
+        if(endEffectorHistory)
+        {
+          report << "  end effectors (planned, WBC and measured contacts, search, F planned/measured, c clearance, "
+            "e terrain error, td time to touchdown):\n";
+          endEffectorHistory->print(report);
+        }
         std::cout << report.str() << std::flush;
       }
       ++results.episodes;
@@ -301,6 +459,7 @@ namespace
       ++results.terminations[environment.getStartPlace().name + ": "
         + (environment.isTerminated() ? environment.getTerminationReason() : "time limit")];
     }
+    environment.setControlStepCallback({});
     return results;
   }
 } // namespace
@@ -324,7 +483,9 @@ int main(int argc, char** argv)
 
     auto settings = loadLeggedEnvironmentSettings(ENVIRONMENT_CONFIG_FILE, "legged_environment_settings", false);
     if(argc > 6) settings.actionFilterFactor = std::stod(argv[6]);
-    auto simulatorSettings = loadMujocoSimulatorSettings(SIMULATOR_CONFIG_FILE, "mujoco_simulator_settings", false);
+    const std::string simulatorConfigFile = argc > 10 ? argv[10] : std::string(SIMULATOR_CONFIG_FILE);
+    auto simulatorSettings = loadMujocoSimulatorSettings(simulatorConfigFile, "mujoco_simulator_settings", false);
+    const double endEffectorHistoryDuration = argc > 11 ? std::stod(argv[11]) : 0.0;
     const std::string robustness = argc > 8 ? argv[8] : "on";
     if(robustness == "off")
     {
@@ -340,7 +501,7 @@ int main(int argc, char** argv)
     const std::string mpcConfigDirectory = argc > 7 ? argv[7] : std::string(MPC_CONFIG_DIRECTORY);
     controllerSettings.taskFile = mpcConfigDirectory + "/task.info";
     controllerSettings.modelFile = mpcConfigDirectory + "/legged_model.info";
-    controllerSettings.wbcFile = std::string(WBC_CONFIG_DIRECTORY) + "/legged_wbc.info";
+    controllerSettings.wbcFile = argc > 12 ? argv[12] : std::string(WBC_CONFIG_DIRECTORY) + "/legged_wbc.info";
     controllerSettings.urdfFile = mpcConfigDirectory + "/meldog.urdf";
     const legged_locomotion_controller::LocomotionController controller(controllerSettings);
     // Scene and its terrain map for the MPC (slow, once for all environments)
@@ -363,7 +524,7 @@ int main(int argc, char** argv)
         {
           LeggedEnvironment environment(settings, controllerSettings, simulatorFactory());
           const Results part = runEpisodes(environment, episodes, randomElements, randomGaits, phaseChangeDecisions,
-            seed + static_cast<unsigned>(i));
+            seed + static_cast<unsigned>(i), endEffectorHistoryDuration);
           const std::lock_guard<std::mutex> lock(mutex);
           results.add(part);
         }

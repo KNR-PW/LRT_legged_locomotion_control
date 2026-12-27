@@ -573,6 +573,11 @@ namespace legged_locomotion_rl
       return false;
     }
 
+    if(controlStepCallback_)
+    {
+      controlStepCallback_();
+    }
+
     if(controller_.getConsecutiveWbcFailures() >= settings_.maximumConsecutiveWbcFailures)
     {
       terminate("WBC problem not solved " + std::to_string(controller_.getConsecutiveWbcFailures())

@@ -99,6 +99,12 @@ namespace legged_locomotion_rl
       /** Motor strengths of the actuators (scales of their torques), actuator i has the index of joint i */
       const std::vector<ocs2::scalar_t>& getMotorStrengths() const { return motorStrengths_; }
 
+      /** Scene of the simulator (nominal model), e.g. heights of its terrain */
+      const MujocoScene& getScene() const { return *scene_; }
+
+      /** Normal forces of the contacts of every end effector in the state of getState() [N] */
+      const std::vector<ocs2::scalar_t>& getEndEffectorNormalForces() const { return normalForces_; }
+
     private:
 
       struct Joint

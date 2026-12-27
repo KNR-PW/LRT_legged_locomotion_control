@@ -24,6 +24,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <ocs2_core/Types.h>
@@ -159,6 +160,12 @@ namespace legged_locomotion_rl
 
       const Simulator& getSimulator() const { return *simulator_; }
 
+      /**
+       * Function called after every control step (controller and simulator stepped, before the termination
+       * checks), e.g. to record the state at the control rate for diagnostics, empty function: none (default)
+       */
+      void setControlStepCallback(std::function<void()> callback) { controlStepCallback_ = std::move(callback); }
+
     private:
 
       // Sets the gait and the virtual wrench of the action
@@ -191,6 +198,7 @@ namespace legged_locomotion_rl
 
       size_t controlStepsPerDecision_ = 0;
       size_t settleSteps_ = 0;
+      std::function<void()> controlStepCallback_;
 
       // Initial joint positions of the settings in the joint order of the controller
       ocs2::vector_t initialJointPositions_;

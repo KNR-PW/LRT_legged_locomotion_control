@@ -601,3 +601,40 @@ TEST(LeggedEnvironmentTest, observationNoise)
   EXPECT_NEAR(observation[Definitions::GRAVITY_INDEX + 2], -1.0, 1e-9);
   EXPECT_NEAR(observation[Definitions::BASE_HEIGHT_INDEX], settings.initialBaseHeight, 1e-9);
 }
+
+// Callback is called after every control step of a decision with the stepped simulator, an empty one is removed
+TEST(LeggedEnvironmentTest, controlStepCallback)
+{
+  auto settings = loadLeggedEnvironmentSettings(ENVIRONMENT_CONFIG_FILE, "legged_environment_settings", false);
+  settings.settleDuration = 0.0;
+  settings.minimumShortPushForce = settings.maximumShortPushForce = 0.0;
+  settings.minimumLongPushForce = settings.maximumLongPushForce = 0.0;
+  settings.maximumConsecutiveMpcDivergences = 1000000;
+  settings.maximumConsecutiveWbcFailures = 1000000;
+  const LocomotionController controller(createControllerSettings());
+  LeggedEnvironment environment(settings, createControllerSettings(), createSimulator(controller));
+
+  const auto midpoint = [](scalar_t minimum, scalar_t maximum) {return 0.5 * (minimum + maximum);};
+  LeggedEnvironment::Action action;
+  action.fill(0.0);
+  environment.reset(midpoint);
+  ASSERT_FALSE(environment.isTerminated()) << environment.getTerminationReason();
+
+  std::vector<scalar_t> times;
+  environment.setControlStepCallback([&]() { times.push_back(environment.getSimulator().getState().time); });
+  const scalar_t startTime = environment.getSimulator().getState().time;
+  environment.step(action, midpoint);
+  ASSERT_FALSE(environment.isTerminated()) << environment.getTerminationReason();
+
+  const scalar_t controlPeriod = environment.getController().getControlPeriod();
+  const auto stepNumber = static_cast<size_t>(std::lround(settings.decisionPeriod / controlPeriod));
+  ASSERT_EQ(times.size(), stepNumber);
+  for(size_t i = 0; i < stepNumber; ++i)
+  {
+    EXPECT_NEAR(times[i], startTime + static_cast<scalar_t>(i + 1) * controlPeriod, 1e-9);
+  }
+
+  environment.setControlStepCallback({});
+  environment.step(action, midpoint);
+  EXPECT_EQ(times.size(), stepNumber);
+}
