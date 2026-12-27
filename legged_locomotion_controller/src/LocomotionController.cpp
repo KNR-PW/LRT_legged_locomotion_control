@@ -51,6 +51,7 @@
 #include <legged_locomotion_mpc/common/ModelSettings.hpp>
 #include <legged_locomotion_mpc/common/MpcSolutionMonitor.hpp>
 #include <legged_locomotion_mpc/common/Utils.hpp>
+#include <legged_locomotion_mpc/locomotion/GaitCommon.hpp>
 #include <legged_locomotion_mpc/locomotion/GaitParameters.hpp>
 #include <legged_locomotion_mpc/locomotion/SwingTrajectoryPlanner.hpp>
 #include <legged_locomotion_mpc/robot_interface/LeggedInterface.hpp>
@@ -89,6 +90,8 @@ namespace legged_locomotion_controller
 
     constexpr scalar_t infinity = std::numeric_limits<scalar_t>::infinity();
 
+    constexpr scalar_t notANumber = std::numeric_limits<scalar_t>::quiet_NaN();
+
     // Creation and destruction of MPC interfaces (CppAD models of ocs2) is not thread safe, controllers in parallel
     // threads (e.g. learning environments) are reset one after another
     std::mutex resetMutex;
@@ -107,6 +110,7 @@ namespace legged_locomotion_controller
       std::unique_ptr<CommandData> command;
       std::unique_ptr<PerformanceIndex> performanceIndices;
       std::vector<std::vector<legged_whole_body_control::vector3_t>> terrainNormals;
+      std::vector<std::vector<PlannedFoothold>> touchdowns;
     };
 
     explicit Impl(Settings settings);
@@ -133,6 +137,9 @@ namespace legged_locomotion_controller
 
     // Valid observation to MPC state (Euler angles continuous with the previous state) and WBC input
     void updateState(const Observation& observation);
+
+    // Footholds of the touchdowns of a new policy (from the references of its solve) of every end effector
+    std::vector<std::vector<PlannedFoothold>> getPlannedTouchdowns(const PrimalSolution& policy) const;
 
     // Solves the MPC once, queues a valid policy for the WBC delay after its observation.
     // False if the solution diverged
@@ -161,6 +168,10 @@ namespace legged_locomotion_controller
     scalar_t wbcPeriod = 0.0;
     scalar_t mpcPeriod = 0.0;
 
+    // Margin of the foot placement constraint of the MPC (swing_planner_static_settings.terrainMargin), regions of
+    // planned footholds are without it
+    scalar_t terrainMargin = 0.0;
+
     // MPC, created by reset()
     std::unique_ptr<LeggedInterface> leggedInterfacePtr;
     LeggedReferenceManager* referenceManagerPtr = nullptr;
@@ -183,6 +194,8 @@ namespace legged_locomotion_controller
     // Search for the ground of the contact flags fusion (planned contact without measured contact)
     contact_flags_t searchFlags;
     std::vector<scalar_t> searchDurations;
+    std::unique_ptr<PlannedFootholdSelector> footholdSelectorPtr;
+    std::vector<vector3_t> desiredEndEffectorPositions;
     bool followingPolicy = false;
     size_t consecutiveWbcFailures = 0;
 
@@ -275,6 +288,11 @@ namespace legged_locomotion_controller
     endEffectorNum = modelInfo.numThreeDofContacts + modelInfo.numSixDofContacts;
     standingFlags = contact_flags_t((size_t(1) << endEffectorNum) - 1);
     wbcPeriod = 1.0 / wbcSettings.desiredFrequency;
+
+    terrainMargin = locomotion::loadSwingPlannerStaticSettings(settings.modelFile, "swing_planner_static_settings",
+      false).terrainMargin;
+    footholdSelectorPtr = std::make_unique<PlannedFootholdSelector>(endEffectorNum);
+    desiredEndEffectorPositions.assign(endEffectorNum, vector3_t::Constant(notANumber));
 
     solutionMonitor = MpcSolutionMonitor(settings.maxDynamicsViolation);
 
@@ -424,6 +442,8 @@ namespace legged_locomotion_controller
     timesToTouchdown.assign(endEffectorNum, infinity);
     timesToLiftOff.assign(endEffectorNum, infinity);
     terrainNormals.assign(endEffectorNum, legged_whole_body_control::vector3_t::UnitZ());
+    footholdSelectorPtr->reset();
+    desiredEndEffectorPositions.assign(endEffectorNum, vector3_t::Constant(notANumber));
     setStandingReference();
     previousDesiredState = desiredState = nextDesiredState = standingState;
     previousDesiredInput = desiredInput = nextDesiredInput = standingInput;
@@ -541,6 +561,9 @@ namespace legged_locomotion_controller
       searchDurations = contactFlagsFusionPtr->getSearchDurations();
 
       terrainNormals = policyEvaluatorPtr->getTerrainNormals(time);
+
+      // Touchdown times of the footholds are in the time of the caller
+      footholdSelectorPtr->update(time + startTime, plannedContactFlags);
     }
     else
     {
@@ -561,6 +584,7 @@ namespace legged_locomotion_controller
       std::fill(searchDurations.begin(), searchDurations.end(), 0.0);
       timesToTouchdown.assign(endEffectorNum, infinity);
       timesToLiftOff.assign(endEffectorNum, infinity);
+      footholdSelectorPtr->reset();
     }
 
     wbcPtr->updateDesired(time - wbcPeriod, previousDesiredState, previousDesiredInput);
@@ -571,6 +595,12 @@ namespace legged_locomotion_controller
 
     command.followingPolicy = followingPolicy;
     command.solved = wbcPtr->calculate(time);
+
+    // Desired state is used also when the problem is not solved
+    for(size_t i = 0; i < endEffectorNum; ++i)
+    {
+      desiredEndEffectorPositions[i] = wbcPtr->getDesiredEndEffectorPosition(i);
+    }
 
     // WBC keeps the previous result when the problem is not solved, the previous command is kept
     if(!command.solved)
@@ -775,6 +805,64 @@ namespace legged_locomotion_controller
   /******************************************************************************************************/
   /******************************************************************************************************/
   /******************************************************************************************************/
+  std::vector<std::vector<PlannedFoothold>> LocomotionController::Impl::getPlannedTouchdowns(
+    const PrimalSolution& policy) const
+  {
+    std::vector<std::vector<PlannedFoothold>> touchdowns(endEffectorNum);
+
+    // Touchdowns before the policy have no references, from the end of its horizon no stance is planned
+    const auto& eventTimes = policy.modeSchedule_.eventTimes;
+    const auto& modeSequence = policy.modeSchedule_.modeSequence;
+    const scalar_t policyStartTime = policy.timeTrajectory_.front();
+    const scalar_t policyFinalTime = policy.timeTrajectory_.back();
+
+    // Mode k starts at event k - 1
+    for(size_t k = 1; k < modeSequence.size() && k - 1 < eventTimes.size(); ++k)
+    {
+      const scalar_t touchdownTime = eventTimes[k - 1];
+      if(touchdownTime < policyStartTime - timeEpsilon || touchdownTime > policyFinalTime - timeEpsilon)
+      {
+        continue;
+      }
+      const contact_flags_t previousFlags = locomotion::modeNumber2ContactFlags(modeSequence[k - 1]);
+      const contact_flags_t flags = locomotion::modeNumber2ContactFlags(modeSequence[k]);
+      if((flags & ~previousFlags).none())
+      {
+        continue;
+      }
+
+      // References of a stance are its foothold, at the middle of the mode they are not interpolated with the swing
+      const scalar_t modeEndTime = k < eventTimes.size() ? std::min(eventTimes[k], policyFinalTime) : policyFinalTime;
+      const scalar_t referenceTime = 0.5 * (touchdownTime + modeEndTime);
+      const auto point = referenceManagerPtr->getEndEffectorTrajectoryPoint(referenceTime);
+      const auto& constraints = referenceManagerPtr->getEndEffectorConstraintMatrixes(referenceTime);
+
+      for(size_t i = 0; i < endEffectorNum; ++i)
+      {
+        if(!flags[i] || previousFlags[i])
+        {
+          continue;
+        }
+        PlannedFoothold foothold;
+        foothold.valid = true;
+        foothold.touchdownTime = touchdownTime + startTime;
+        foothold.position = point.positions[i];
+
+        // Constraint keeps the end effector terrainMargin inside the region (A * p + b >= 0)
+        if(constraints[i].isActive())
+        {
+          foothold.edgeNormals = constraints[i].A;
+          foothold.edgeOffsets = constraints[i].b.array() + terrainMargin;
+        }
+        touchdowns[i].push_back(std::move(foothold));
+      }
+    }
+    return touchdowns;
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
   bool LocomotionController::Impl::solveMpc(scalar_t delay)
   {
     const auto solveStartTime = std::chrono::steady_clock::now();
@@ -832,6 +920,7 @@ namespace legged_locomotion_controller
       const auto point = referenceManagerPtr->getEndEffectorTrajectoryPoint(policy.timeTrajectory_[k]);
       pending.terrainNormals[k].assign(point.surfaceNormals.begin(), point.surfaceNormals.end());
     }
+    pending.touchdowns = getPlannedTouchdowns(policy);
 
     pendingPolicies.push_back(std::move(pending));
     return true;
@@ -855,6 +944,7 @@ namespace legged_locomotion_controller
     {
       throw std::runtime_error("[LocomotionController]: Invalid MPC policy: " + error);
     }
+    footholdSelectorPtr->setTouchdowns(std::move(newest.touchdowns));
 
     pendingPolicies.erase(pendingPolicies.begin(), firstNotAvailable);
   }
@@ -1015,6 +1105,18 @@ namespace legged_locomotion_controller
   {
     impl_->checkStarted();
     return impl_->timesToLiftOff;
+  }
+
+  const std::vector<PlannedFoothold>& LocomotionController::getPlannedFootholds() const
+  {
+    impl_->checkStarted();
+    return impl_->footholdSelectorPtr->getFootholds();
+  }
+
+  const std::vector<vector3_t>& LocomotionController::getDesiredEndEffectorPositions() const
+  {
+    impl_->checkStarted();
+    return impl_->desiredEndEffectorPositions;
   }
 
   const LocomotionController::GaitParameters& LocomotionController::getGaitParameters() const

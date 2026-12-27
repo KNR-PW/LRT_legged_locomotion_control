@@ -5,14 +5,18 @@
 #include <cmath>
 #include <cstdlib>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <pinocchio/algorithm/center-of-mass.hpp>
+#include <pinocchio/algorithm/frames.hpp>
+#include <pinocchio/algorithm/kinematics.hpp>
 #include <pinocchio/multibody/model.hpp>
 
 #include <legged_whole_body_control/WbcBase.hpp>
 
 #include <floating_base_model/AccessHelperFunctions.hpp>
+#include <floating_base_model/FloatingBaseModelPinocchioMapping.hpp>
 
 #include "LegTestModel.hpp"
 
@@ -305,4 +309,45 @@ TEST(JointCommandTest, measuredJointsOfCorrectedLegs)
   EXPECT_LT((positions.head(3) - measuredPositions.head(3) - duration * measuredVelocities.head(3)).norm(), 1e-12);
   EXPECT_EQ(positions.tail(3), plannedPositions.tail(3));
   EXPECT_EQ(velocities.tail(3), plannedVelocities.tail(3));
+}
+
+// Desired end effector positions are the frames of the desired state (forward kinematics), not of the measured one
+TEST(DesiredEndEffectorPositionTest, framesOfDesiredState)
+{
+  const pinocchio::Model model = createTwoLegModel();
+  PinocchioInterface interface(model);
+  const FloatingBaseModelInfo info = createTwoLegModelInfo(model);
+  WbcBase wbc(interface, info, createSettings({"left_foot", "right_foot"}, 0.1, 0.05));
+
+  std::srand(2);
+  const vector_t measuredState = vector_t::Random(info.stateDim);
+  const vector_t desiredState = vector_t::Random(info.stateDim);
+  const vector_t input = vector_t::Random(info.inputDim);
+  wbc.updateMeasured(0.0, measuredState, input);
+  wbc.updateDesired(0.0, desiredState, input);
+  wbc.updateTerrainNormals(0.0, {vector3_t::UnitZ(), vector3_t::UnitZ()});
+  wbc.updateContactFlags(0.0, flags(true, false));
+  wbc.calculate(0.0);
+
+  PinocchioInterface kinematics(model);
+  FloatingBaseModelPinocchioMapping mapping(info);
+  mapping.setPinocchioInterface(kinematics);
+  for(const auto& [state, desired]: {std::make_pair(desiredState, true), std::make_pair(measuredState, false)})
+  {
+    pinocchio::Data data(model);
+    pinocchio::framesForwardKinematics(model, data, mapping.getPinocchioJointPosition(state));
+    for(size_t i = 0; i < 2; ++i)
+    {
+      const scalar_t error = (wbc.getDesiredEndEffectorPosition(i)
+        - data.oMf[info.endEffectorFrameIndices[i]].translation()).norm();
+      if(desired)
+      {
+        EXPECT_LT(error, 1e-12) << "end effector " << i;
+      }
+      else
+      {
+        EXPECT_GT(error, 1e-3) << "end effector " << i;
+      }
+    }
+  }
 }

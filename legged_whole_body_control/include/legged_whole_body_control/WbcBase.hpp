@@ -200,6 +200,12 @@ namespace legged_whole_body_control
       Eigen::Ref<const vector6_t> getEndEffectorWrench(size_t endEffectorIndex) const;
 
       /**
+       * Position of the end effector frame in the world frame for the desired state (planned by the MPC), updated
+       * by calculate(), e.g. the end of a swing planned by the MPC at its touchdown
+       */
+      vector3_t getDesiredEndEffectorPosition(size_t endEffectorIndex) const;
+
+      /**
        * Actuated joints between the base and every end effector (e.g. joints of a leg), as indices of the
        * joint vector of the model info, in the end effector order
        */

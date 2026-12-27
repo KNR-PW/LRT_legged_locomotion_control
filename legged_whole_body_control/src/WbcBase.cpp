@@ -376,6 +376,16 @@ namespace legged_whole_body_control
   /******************************************************************************************************/
   /******************************************************************************************************/
   /******************************************************************************************************/
+  vector3_t WbcBase::getDesiredEndEffectorPosition(size_t endEffectorIndex) const
+  {
+    assert(endEffectorIndex < info_.numThreeDofContacts + info_.numSixDofContacts);
+    const size_t frameId = info_.endEffectorFrameIndices[endEffectorIndex];
+    return pinocchioInterfaceDesired_.getData().oMf[frameId].translation();
+  }
+
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
   const std::vector<std::vector<size_t>>& WbcBase::getEndEffectorJointIndices() const
   {
     return endEffectorJointIndices_;

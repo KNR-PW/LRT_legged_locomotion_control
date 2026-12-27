@@ -34,6 +34,8 @@
 #include <legged_locomotion_mpc/locomotion/GaitParameters.hpp>
 #include <legged_locomotion_mpc/locomotion/SwingParameters.hpp>
 
+#include <legged_locomotion_controller/PlannedFoothold.hpp>
+
 // Only the user of setTerrain() or reset() with terrain needs the full type (terrain_model/core/TerrainModel.hpp)
 namespace terrain_model
 {
@@ -264,6 +266,20 @@ namespace legged_locomotion_controller
        */
       const std::vector<ocs2::scalar_t>& getTimesToTouchdown() const;
       const std::vector<ocs2::scalar_t>& getTimesToLiftOff() const;
+
+      /**
+       * Footholds planned by the MPC at the time of the last step: of the next touchdown for end effectors planned
+       * in swing, of the touchdown that started the stance for end effectors planned in contact (see
+       * PlannedFootholdSelector). Not valid when there is none: no touchdown in the policy, stance since reset() or
+       * since the policy was lost, standing
+       */
+      const std::vector<PlannedFoothold>& getPlannedFootholds() const;
+
+      /**
+       * Positions of the end effector frames planned by the MPC at the time of the last step (desired state of the
+       * WBC), world frame [m], NaN before the first step
+       */
+      const std::vector<vector3_t>& getDesiredEndEffectorPositions() const;
 
       /** Last gait set by setGait() (or loaded by reset()), it is applied by the MPC with a delay */
       const GaitParameters& getGaitParameters() const;

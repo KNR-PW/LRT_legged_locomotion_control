@@ -42,6 +42,7 @@ set(FLAGS
 ###########
 add_library(${PROJECT_NAME}
   src/LocomotionController.cpp
+  src/PlannedFoothold.cpp
 )
 
 target_include_directories(${PROJECT_NAME}
@@ -89,6 +90,12 @@ if(BUILD_TESTING)
   )
   ament_target_dependencies(${PROJECT_NAME}_test ${THIS_PACKAGE_DEPENDS})
   target_link_libraries(${PROJECT_NAME}_test ${PROJECT_NAME})
+
+  # Without the MPC (fast)
+  ament_add_gtest(${PROJECT_NAME}_planned_foothold_test
+    test/PlannedFootholdTest.cpp
+  )
+  target_link_libraries(${PROJECT_NAME}_planned_foothold_test ${PROJECT_NAME})
 endif()
 
 ament_package()

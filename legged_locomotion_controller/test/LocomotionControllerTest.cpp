@@ -5,6 +5,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 // Full terrain type is needed to pass a terrain (also nullptr) to reset()
 #include <terrain_model/core/TerrainModel.hpp>
@@ -235,4 +236,69 @@ TEST(LocomotionControllerTest, contactSearch)
   controller.step(standingObservation(controller, 0.102));
   EXPECT_TRUE(controller.getContactSearchFlags().none());
   EXPECT_EQ(controller.getContactFlags().count(), 4u);
+}
+
+// Footholds of a trot on the planar terrain: in swing the next touchdown at the planned time to touchdown, in stance
+// the touchdown that started it, none in the stance since reset. Region of the planar terrain is the large
+// triangle (-100, -100), (100, -100), (0, 100) around the foothold, its distances are without the terrain margin
+TEST(LocomotionControllerTest, plannedFootholds)
+{
+  auto settings = createSettings();
+  settings.policyDelay = 0.02;
+  LocomotionController controller(settings);
+  const scalar_t startTime = 10.0;
+  controller.reset(standingObservation(controller, startTime));
+  for(const auto& foothold: controller.getPlannedFootholds()) EXPECT_FALSE(foothold.valid);
+
+  LocomotionController::GaitParameters gait;
+  gait.steppingFrequency = 1.6666666666666667;
+  gait.swingRatio = 0.35;
+  gait.phaseOffsets = {-0.5, -0.5, 0.0};
+  controller.setGait(gait);
+
+  const scalar_t triangleEdgeDistance = 200.0 / std::sqrt(20.0);
+  std::vector<bool> swung(4, false);
+  size_t stanceSteps = 0;
+  for(size_t k = 0; k < 500; ++k)
+  {
+    const scalar_t time = startTime + 0.002 * k;
+    auto observation = standingObservation(controller, time);
+    observation.contactsValid = false;
+    controller.step(observation);
+
+    const auto& planned = controller.getPlannedContactFlags();
+    const auto& footholds = controller.getPlannedFootholds();
+    const auto& desiredPositions = controller.getDesiredEndEffectorPositions();
+    ASSERT_EQ(footholds.size(), 4u);
+    ASSERT_EQ(desiredPositions.size(), 4u);
+    for(size_t i = 0; i < 4; ++i)
+    {
+      EXPECT_TRUE(desiredPositions[i].allFinite()) << "step " << k;
+      const auto& foothold = footholds[i];
+      if(!planned[i])
+      {
+        swung[i] = true;
+        ASSERT_TRUE(foothold.valid) << "step " << k << ", end effector " << i;
+        EXPECT_NEAR(foothold.touchdownTime - time, controller.getTimesToTouchdown()[i], 1e-6) << "step " << k;
+        ASSERT_TRUE(foothold.hasRegion()) << "step " << k << ", end effector " << i;
+        EXPECT_NEAR(foothold.getEdgeDistance(foothold.position), triangleEdgeDistance, 1e-6) << "step " << k;
+      }
+      else if(swung[i])
+      {
+        ++stanceSteps;
+        ASSERT_TRUE(foothold.valid) << "step " << k << ", end effector " << i;
+        EXPECT_LE(foothold.touchdownTime, time + 1e-9) << "step " << k;
+
+        // Robot is not moved: feet planned by the MPC stay near their footholds (legs are further apart, so this
+        // also checks the end effector order)
+        EXPECT_LT((desiredPositions[i] - foothold.position).head<2>().norm(), 0.1) << "step " << k;
+      }
+      else
+      {
+        EXPECT_FALSE(foothold.valid) << "step " << k << ", end effector " << i;
+      }
+    }
+  }
+  for(size_t i = 0; i < 4; ++i) EXPECT_TRUE(swung[i]) << "end effector " << i;
+  EXPECT_GT(stanceSteps, 0u);
 }

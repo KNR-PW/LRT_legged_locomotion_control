@@ -80,6 +80,7 @@ add_library(${PROJECT_NAME}
   src/core/LeggedEnvironment.cpp
   src/core/LeggedEnvironmentSettings.cpp
   src/core/TerrainSampling.cpp
+  src/core/TouchdownStatistics.cpp
   src/core/TrainingLog.cpp
   src/core/TrainingSettings.cpp
 )
@@ -230,6 +231,12 @@ if(BUILD_TESTING)
   target_compile_options(${PROJECT_NAME}_TrainingTest PRIVATE ${RL_TOOLS_COMPILE_OPTIONS})
   ament_target_dependencies(${PROJECT_NAME}_TrainingTest ${THIS_PACKAGE_DEPENDS})
   target_link_libraries(${PROJECT_NAME}_TrainingTest ${PROJECT_NAME} Threads::Threads)
+
+  # Statistics of planned touchdowns (without the MPC)
+  ament_add_gtest(${PROJECT_NAME}_TouchdownStatisticsTest
+    test/TouchdownStatisticsTest.cpp
+  )
+  target_link_libraries(${PROJECT_NAME}_TouchdownStatisticsTest ${PROJECT_NAME})
 
   if(MUJOCO_FOUND)
     foreach(Test IN ITEMS MujocoSimulatorTest MujocoEnvironmentTest)

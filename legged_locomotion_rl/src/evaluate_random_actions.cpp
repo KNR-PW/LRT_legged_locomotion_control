@@ -39,8 +39,10 @@
  *  - end effector history: duration [s] of the end effector states printed before every fall (every 0.01 s,
  *    default 0: none), see EndEffectorHistory,
  *  - WBC config file (default: legged_wbc.info of the robot), e.g. a copy without the search for the ground.
- * Prints the last decisions of every episode that ended before the time limit (FALL), a summary (RESULT) and falls
- * of every leg layout (LAYOUT: end effectors with the same phase offset) and change of the leg layout (CHANGE).
+ * Prints the last decisions of every episode that ended before the time limit (FALL), a summary (RESULT), planned
+ * touchdowns of all episodes by where the end effector was relative to the region of its planned foothold and how
+ * many of them were late (RESULT touchdowns, see TouchdownStatistics) and falls of every leg layout (LAYOUT: end
+ * effectors with the same phase offset) and change of the leg layout (CHANGE).
  */
 
 #include <algorithm>
@@ -66,6 +68,7 @@
 
 #include <legged_locomotion_rl/core/LeggedEnvironment.hpp>
 #include <legged_locomotion_rl/core/LeggedEnvironmentSettings.hpp>
+#include <legged_locomotion_rl/core/TouchdownStatistics.hpp>
 #include <legged_locomotion_rl/mujoco/MujocoScene.hpp>
 #include <legged_locomotion_rl/mujoco/MujocoSimulator.hpp>
 #include <legged_locomotion_rl/mujoco/MujocoSimulatorSettings.hpp>
@@ -80,6 +83,12 @@ namespace
 
   // Fall in this number of decisions after a change of the leg layout is a fall of the change (1 s)
   constexpr size_t changeFallDecisions = 10;
+
+  // Touchdown without measured contact this long after the planned one is late [s] (long search for the ground)
+  constexpr double lateTouchdownDuration = 0.1;
+
+  // Planned foothold closer than this to the edge of its region is at the edge [m]
+  constexpr double footholdEdgeMargin = 0.01;
 
   struct Counter
   {
@@ -103,8 +112,12 @@ namespace
     size_t fallsAfterChange = 0;
     size_t falls = 0;
 
+    // Planned touchdowns of every category
+    TouchdownStatistics::Counters touchdowns{};
+
     void add(const Results& other)
     {
+      TouchdownStatistics::add(touchdowns, other.touchdowns);
       episodes += other.episodes;
       decisions += other.decisions;
       mpcDivergences += other.mpcDivergences;
@@ -186,6 +199,50 @@ namespace
     return elements;
   }
 
+  // Geoms of the end effectors in the end effector order of the simulator
+  std::vector<int> getEndEffectorGeoms(const MujocoSimulator& simulator)
+  {
+    std::vector<int> geoms;
+    for(const auto& name: simulator.getEndEffectorNames())
+    {
+      geoms.push_back(mj_name2id(&simulator.getModel(), mjOBJ_GEOM, name.c_str()));
+    }
+    return geoms;
+  }
+
+  // Centers of the end effector geoms (the end effector frames of the MPC when the geoms are centered on them,
+  // e.g. foot spheres of Meldog), world frame
+  std::vector<Eigen::Vector3d> getEndEffectorPositions(const MujocoSimulator& simulator,
+    const std::vector<int>& geoms)
+  {
+    std::vector<Eigen::Vector3d> positions;
+    for(const int geom: geoms)
+    {
+      const mjtNum* center = simulator.getData().geom_xpos + 3 * geom;
+      positions.emplace_back(center[0], center[1], center[2]);
+    }
+    return positions;
+  }
+
+  const MujocoSimulator& getMujocoSimulator(const LeggedEnvironment& environment)
+  {
+    const auto* simulator = dynamic_cast<const MujocoSimulator*>(&environment.getSimulator());
+    if(simulator == nullptr)
+    {
+      throw std::invalid_argument("Evaluation needs the MuJoCo simulator!");
+    }
+    return *simulator;
+  }
+
+  // Distance [m] or "-" when it is not known
+  std::string formatDistance(double distance)
+  {
+    if(!std::isfinite(distance)) return "-";
+    std::ostringstream text;
+    text << std::fixed << std::setprecision(3) << distance;
+    return text.str();
+  }
+
   /**
    * States of the end effectors at the control rate (sampled every 0.01 s) for the last duration of an episode,
    * one line per sample: base height above the terrain of the scene [m], number of actuators at their torque
@@ -196,24 +253,20 @@ namespace
    *  - clearance: height of the lowest point of the end effector geom (of its bounding sphere if it is not
    *    a sphere) above the terrain of the scene [m],
    *  - terrain error: height of the MPC terrain plane under the end effector minus the height of the scene [m],
-   *  - time to the planned touchdown [s] ("-": in contact).
+   *  - time to the planned touchdown [s] ("-": in contact),
+   *  - planned foothold (of the next touchdown in swing, of the stance in contact, LocomotionController, "fh -":
+   *    none): horizontal distance of the end effector (geom center) to it [m], distances of the planned foothold
+   *    (r), of the end effector planned by the MPC (m) and of the end effector (a) to the edge of the region of the
+   *    foothold along the terrain plane [m] (positive inside, "-": region not known).
    */
   class EndEffectorHistory
   {
     public:
       EndEffectorHistory(const LeggedEnvironment& environment, double duration):
-        environment_(environment), duration_(duration),
-        simulator_(dynamic_cast<const MujocoSimulator*>(&environment.getSimulator()))
+        environment_(environment), duration_(duration), simulator_(&getMujocoSimulator(environment)),
+        geoms_(getEndEffectorGeoms(*simulator_))
       {
-        if(simulator_ == nullptr)
-        {
-          throw std::invalid_argument("End effector history needs the MuJoCo simulator!");
-        }
         const mjModel& model = simulator_->getModel();
-        for(const auto& name: simulator_->getEndEffectorNames())
-        {
-          geoms_.push_back(mj_name2id(&model, mjOBJ_GEOM, name.c_str()));
-        }
         for(const auto& name: simulator_->getJointNames())
         {
           joints_.push_back(mj_name2id(&model, mjOBJ_JOINT, name.c_str()));
@@ -256,6 +309,9 @@ namespace
         const auto& timesToTouchdown = controller.getTimesToTouchdown();
         const auto& desiredInput = controller.getDesiredInput();
         const auto& normalForces = simulator_->getEndEffectorNormalForces();
+        const auto& footholds = controller.getPlannedFootholds();
+        const auto& plannedPositions = controller.getDesiredEndEffectorPositions();
+        const auto positions = getEndEffectorPositions(*simulator_, geoms_);
         const bool pointContacts = static_cast<size_t>(desiredInput.size()) ==
           3 * geoms_.size() + joints_.size();
 
@@ -292,6 +348,19 @@ namespace
           {
             line << "-";
           }
+
+          const auto& foothold = footholds[i];
+          if(foothold.valid)
+          {
+            line << " fh " << (positions[i] - foothold.position).head<2>().norm()
+              << " r " << formatDistance(foothold.getEdgeDistance(foothold.position))
+              << " m " << formatDistance(foothold.getEdgeDistance(plannedPositions[i]))
+              << " a " << formatDistance(foothold.getEdgeDistance(positions[i]));
+          }
+          else
+          {
+            line << " fh -";
+          }
         }
 
         lines_.emplace_back(state.time, line.str());
@@ -309,7 +378,7 @@ namespace
       const LeggedEnvironment& environment_;
       const double duration_;
       const MujocoSimulator* const simulator_;
-      std::vector<int> geoms_;
+      const std::vector<int> geoms_;
       std::vector<int> joints_;
       std::deque<std::pair<double, std::string>> lines_;
       double nextTime_ = -std::numeric_limits<double>::infinity();
@@ -341,8 +410,25 @@ namespace
     if(endEffectorHistoryDuration > 0.0)
     {
       endEffectorHistory = std::make_unique<EndEffectorHistory>(environment, endEffectorHistoryDuration);
-      environment.setControlStepCallback([&endEffectorHistory]() { endEffectorHistory->record(); });
     }
+
+    // Planned touchdowns of all episodes
+    const auto& simulator = getMujocoSimulator(environment);
+    const auto endEffectorGeoms = getEndEffectorGeoms(simulator);
+    TouchdownStatistics touchdownStatistics(environment.getController().getEndEffectorNumber(),
+      lateTouchdownDuration, footholdEdgeMargin);
+    environment.setControlStepCallback([&]()
+    {
+      const auto& controller = environment.getController();
+      const auto& state = simulator.getState();
+      touchdownStatistics.update(state.time, controller.getPlannedContactFlags(), state.contacts,
+        controller.getPlannedFootholds(), controller.getDesiredEndEffectorPositions(),
+        getEndEffectorPositions(simulator, endEffectorGeoms));
+      if(endEffectorHistory)
+      {
+        endEffectorHistory->record();
+      }
+    });
 
     const auto& endEffectorNames = environment.getController().getEndEffectorNames();
     const auto gaits = randomGaits ? getMeldogGaits(endEffectorNames) : std::vector<std::vector<double>>();
@@ -357,6 +443,7 @@ namespace
     for(size_t episode = 0; episode < episodes; ++episode)
     {
       environment.reset(uniform);
+      touchdownStatistics.clear();
       if(endEffectorHistory)
       {
         endEffectorHistory->clear();
@@ -449,7 +536,8 @@ namespace
         if(endEffectorHistory)
         {
           report << "  end effectors (planned, WBC and measured contacts, search, F planned/measured, c clearance, "
-            "e terrain error, td time to touchdown):\n";
+            "e terrain error, td time to touchdown, fh distance to the planned foothold, r/m/a distances of the "
+            "foothold, the MPC end effector and the end effector to the edge of its region):\n";
           endEffectorHistory->print(report);
         }
         std::cout << report.str() << std::flush;
@@ -460,6 +548,7 @@ namespace
         + (environment.isTerminated() ? environment.getTerminationReason() : "time limit")];
     }
     environment.setControlStepCallback({});
+    results.touchdowns = touchdownStatistics.getCounters();
     return results;
   }
 } // namespace
@@ -558,6 +647,29 @@ int main(int argc, char** argv)
       << "\nRESULT changes of the leg layout: " << changeNumber << ", falls after a change: "
       << 100.0 * static_cast<double>(results.fallsAfterChange) / static_cast<double>(std::max<size_t>(1, changeNumber))
       << " %";
+
+    // Planned touchdowns by the place of the end effector relative to the region of its foothold
+    size_t touchdowns = 0;
+    size_t lateTouchdowns = 0;
+    for(const auto& counter: results.touchdowns)
+    {
+      touchdowns += counter.touchdowns;
+      lateTouchdowns += counter.late;
+    }
+    const auto percent = [](size_t part, size_t whole)
+    {
+      return 100.0 * static_cast<double>(part) / static_cast<double>(std::max<size_t>(1, whole));
+    };
+    std::cout << "\nRESULT touchdowns: " << touchdowns << ", late (no contact " << lateTouchdownDuration
+      << " s after the planned touchdown): " << lateTouchdowns << " (" << percent(lateTouchdowns, touchdowns) << " %)";
+    for(size_t i = 0; i < TouchdownStatistics::CATEGORY_NUMBER; ++i)
+    {
+      const auto& counter = results.touchdowns[i];
+      std::cout << "\nRESULT touchdowns, " << TouchdownStatistics::getCategoryNames()[i] << ": " << counter.touchdowns
+        << " (" << percent(counter.touchdowns, touchdowns) << " %), late: " << counter.late << " ("
+        << percent(counter.late, counter.touchdowns) << " % of them, " << percent(counter.late, lateTouchdowns)
+        << " % of late touchdowns)";
+    }
 
     // Leg layouts sorted by decisions, changes by falls (most frequent first)
     std::vector<std::pair<std::string, Counter>> layouts(results.layouts.begin(), results.layouts.end());
