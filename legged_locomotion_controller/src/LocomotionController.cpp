@@ -182,6 +182,11 @@ namespace legged_locomotion_controller
     std::vector<PendingPolicy> pendingPolicies;
     MpcPerformance mpcPerformance;
 
+    // Last valid MPC solution, times of the caller
+    std::vector<scalar_t> mpcSolutionTimes;
+    std::vector<vector_t> mpcSolutionStates;
+    std::vector<vector_t> mpcSolutionInputs;
+
     // WBC, created by reset()
     std::unique_ptr<legged_whole_body_control::WbcBase> wbcPtr;
     std::unique_ptr<MpcPolicyEvaluator> policyEvaluatorPtr;
@@ -418,6 +423,9 @@ namespace legged_locomotion_controller
     mpcMrtPtr->setCurrentObservation(observation);
     solutionMonitor.reset();
     pendingPolicies.clear();
+    mpcSolutionTimes.clear();
+    mpcSolutionStates.clear();
+    mpcSolutionInputs.clear();
     policyEvaluatorPtr->reset();
 
     // First valid policy, it is used at once (MPC node sends it at activation)
@@ -895,6 +903,14 @@ namespace legged_locomotion_controller
     const auto& policy = mpcMrtPtr->getPolicy();
     const auto& mpcCommand = mpcMrtPtr->getCommand();
 
+    mpcSolutionTimes.resize(policy.timeTrajectory_.size());
+    for(size_t k = 0; k < policy.timeTrajectory_.size(); ++k)
+    {
+      mpcSolutionTimes[k] = policy.timeTrajectory_[k] + startTime;
+    }
+    mpcSolutionStates.assign(policy.stateTrajectory_.begin(), policy.stateTrajectory_.end());
+    mpcSolutionInputs.assign(policy.inputTrajectory_.begin(), policy.inputTrajectory_.end());
+
     PendingPolicy pending;
     pending.availableTime = mpcCommand.mpcInitObservation_.time + delay;
 
@@ -1117,6 +1133,24 @@ namespace legged_locomotion_controller
   {
     impl_->checkStarted();
     return impl_->desiredEndEffectorPositions;
+  }
+
+  const std::vector<scalar_t>& LocomotionController::getMpcSolutionTimes() const
+  {
+    impl_->checkStarted();
+    return impl_->mpcSolutionTimes;
+  }
+
+  const std::vector<vector_t>& LocomotionController::getMpcSolutionStates() const
+  {
+    impl_->checkStarted();
+    return impl_->mpcSolutionStates;
+  }
+
+  const std::vector<vector_t>& LocomotionController::getMpcSolutionInputs() const
+  {
+    impl_->checkStarted();
+    return impl_->mpcSolutionInputs;
   }
 
   const LocomotionController::GaitParameters& LocomotionController::getGaitParameters() const

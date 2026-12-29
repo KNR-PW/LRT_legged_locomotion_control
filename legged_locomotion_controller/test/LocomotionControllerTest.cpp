@@ -128,6 +128,30 @@ TEST(LocomotionControllerTest, standing)
   EXPECT_LT(controller.getMpcPerformance().dynamicsViolationSSE, settings.maxDynamicsViolation);
   EXPECT_GT(controller.getMpcPerformance().solveDurationMs, 0.0);
 
+  // Last valid MPC solution (solved at most 25 ms before the last step), times of the caller (reset at 10 s)
+  const auto& solutionTimes = controller.getMpcSolutionTimes();
+  const auto& solutionStates = controller.getMpcSolutionStates();
+  const auto& solutionInputs = controller.getMpcSolutionInputs();
+  ASSERT_FALSE(solutionTimes.empty());
+  ASSERT_EQ(solutionStates.size(), solutionTimes.size());
+  ASSERT_EQ(solutionInputs.size(), solutionTimes.size());
+  EXPECT_GE(solutionTimes.front(), 10.0 + 0.002 * steps - 0.025 - 1e-9);
+  EXPECT_LE(solutionTimes.front(), 10.0 + 0.002 * steps + 1e-9);
+  EXPECT_GT(solutionTimes.back() - solutionTimes.front(), 0.5);
+  for(size_t k = 0; k < solutionTimes.size(); ++k)
+  {
+    ASSERT_EQ(solutionStates[k].size(), controller.getMeasuredState().size());
+    ASSERT_EQ(solutionInputs[k].size(), controller.getDesiredInput().size());
+    EXPECT_TRUE(solutionStates[k].allFinite());
+    EXPECT_TRUE(solutionInputs[k].allFinite());
+  }
+  EXPECT_NEAR(solutionStates.front()(8), 0.4, 0.01);  // base z of the standing robot
+
+  // Standing robot: the feet carry its weight (forces are the first part of the input, 3 per end effector)
+  scalar_t normalForce = 0.0;
+  for(size_t i = 0; i < 4; ++i) normalForce += solutionInputs.front()(3 * i + 2);
+  EXPECT_NEAR(normalForce, controller.getRobotMass() * 9.81, 0.1 * controller.getRobotMass() * 9.81);
+
   // Observations of the last step
   EXPECT_NEAR(controller.getMeasuredState()(8), 0.4, 1e-12);  // base z
   EXPECT_TRUE(controller.getDesiredState().allFinite());

@@ -281,6 +281,16 @@ namespace legged_locomotion_controller
        */
       const std::vector<vector3_t>& getDesiredEndEffectorPositions() const;
 
+      /**
+       * Time points [s], MPC states (as getMeasuredState()) and inputs (as getDesiredInput()) of the last valid MPC
+       * solution (also of the solves in reset()), e.g. joint positions planned over the horizon. The solver starts
+       * from its previous solution, so after a failed solve that followed valid ones this is the plan the failed
+       * solve started from
+       */
+      const std::vector<ocs2::scalar_t>& getMpcSolutionTimes() const;
+      const std::vector<ocs2::vector_t>& getMpcSolutionStates() const;
+      const std::vector<ocs2::vector_t>& getMpcSolutionInputs() const;
+
       /** Last gait set by setGait() (or loaded by reset()), it is applied by the MPC with a delay */
       const GaitParameters& getGaitParameters() const;
 

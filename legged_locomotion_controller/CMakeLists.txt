@@ -91,6 +91,18 @@ if(BUILD_TESTING)
   ament_target_dependencies(${PROJECT_NAME}_test ${THIS_PACKAGE_DEPENDS})
   target_link_libraries(${PROJECT_NAME}_test ${PROJECT_NAME})
 
+  # Start of walking from standing with velocity commands (MPC failures at starts of the RL evaluation), robot configs
+  ament_add_gtest(${PROJECT_NAME}_start_test
+    test/StartFromStandingTest.cpp
+    TIMEOUT 1200
+  )
+  target_compile_definitions(${PROJECT_NAME}_start_test PRIVATE
+    MPC_CONFIG_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/../legged_locomotion_mpc_ros2/config"
+    WBC_CONFIG_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/../legged_whole_body_control_ros2/config"
+  )
+  ament_target_dependencies(${PROJECT_NAME}_start_test ${THIS_PACKAGE_DEPENDS})
+  target_link_libraries(${PROJECT_NAME}_start_test ${PROJECT_NAME})
+
   # Without the MPC (fast)
   ament_add_gtest(${PROJECT_NAME}_planned_foothold_test
     test/PlannedFootholdTest.cpp
