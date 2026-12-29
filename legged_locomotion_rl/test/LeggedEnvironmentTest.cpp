@@ -1,8 +1,11 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <random>
 #include <set>
@@ -172,6 +175,17 @@ TEST(LeggedEnvironmentSettingsTest, loader)
   noDivergences.maximumConsecutiveMpcDivergences = 0;
   EXPECT_THROW(checkLeggedEnvironmentSettings(noDivergences), std::invalid_argument);
 
+  // Maximum accelerations of the command smoothing: positive
+  EXPECT_DOUBLE_EQ(settings.maximumHeadingAcceleration, 1.0);
+  EXPECT_DOUBLE_EQ(settings.maximumLateralAcceleration, 0.6);
+  EXPECT_DOUBLE_EQ(settings.maximumYawAcceleration, 1.6);
+  auto noAcceleration = settings;
+  noAcceleration.maximumLateralAcceleration = 0.0;
+  EXPECT_THROW(checkLeggedEnvironmentSettings(noAcceleration), std::invalid_argument);
+  auto infiniteAcceleration = settings;
+  infiniteAcceleration.maximumYawAcceleration = std::numeric_limits<scalar_t>::infinity();
+  EXPECT_THROW(checkLeggedEnvironmentSettings(infiniteAcceleration), std::invalid_argument);
+
   auto negativePenalty = settings;
   negativePenalty.mpcDivergencePenalty = -1.0;
   EXPECT_THROW(checkLeggedEnvironmentSettings(negativePenalty), std::invalid_argument);
@@ -281,7 +295,10 @@ TEST(LeggedEnvironmentTest, episode)
   EXPECT_FALSE(environment.isTerminated()) << environment.getTerminationReason();
   EXPECT_EQ(simulator.steps, 50u);
   EXPECT_EQ(simulator.randomizations, 1u);
-  EXPECT_NEAR(environment.getCommand()[0], 0.15, 1e-12);
+  EXPECT_NEAR(environment.getSampledCommand()[0], 0.15, 1e-12);
+
+  // Command of the controller starts from zero (standing robot), it is smoothed in the steps
+  for(const scalar_t velocity: environment.getCommand()) EXPECT_EQ(velocity, 0.0);
 
   // Start place in the middle of the list, base above the terrain
   EXPECT_EQ(environment.getStartPlace().name, "second");
@@ -309,6 +326,8 @@ TEST(LeggedEnvironmentTest, episode)
   EXPECT_FALSE(environment.isTerminated()) << environment.getTerminationReason();
   EXPECT_TRUE(std::isfinite(environment.getReward()));
   EXPECT_EQ(environment.getMpcDivergences(), 0u);
+  EXPECT_NEAR(environment.getCommand()[0], std::min(0.15, settings.maximumHeadingAcceleration
+    * settings.decisionPeriod), 1e-9);
 
   const auto& gait = environment.getController().getGaitParameters();
   EXPECT_NEAR(gait.steppingFrequency, 1.6, 1e-12);
@@ -451,6 +470,17 @@ TEST(LeggedEnvironmentTest, commandChanges)
   settings.zeroCommandProbability = 0.0;
   settings.maximumConsecutiveMpcDivergences = 1000000;
   settings.maximumConsecutiveWbcFailures = 1000000;
+  // Small commands (the simulated robot does not move, the MPC plans from the standing robot) and accelerations,
+  // so that the command reaches the sampled ones only after some decisions
+  settings.minimumHeadingVelocity = -0.1;
+  settings.maximumHeadingVelocity = 0.2;
+  settings.minimumLateralVelocity = -0.1;
+  settings.maximumLateralVelocity = 0.1;
+  settings.minimumYawRate = -0.3;
+  settings.maximumYawRate = 0.3;
+  settings.maximumHeadingAcceleration = 0.5;
+  settings.maximumLateralAcceleration = 0.3;
+  settings.maximumYawAcceleration = 0.8;
   const LocomotionController controller(createControllerSettings());
   LeggedEnvironment environment(settings, createControllerSettings(), createSimulator(controller));
 
@@ -466,36 +496,88 @@ TEST(LeggedEnvironmentTest, commandChanges)
   action[Definitions::PHASE_OFFSETS_INDEX] = -1.0;
   action[Definitions::PHASE_OFFSETS_INDEX + 1] = -1.0;
   environment.reset(uniform);
-  EXPECT_DOUBLE_EQ(environment.getCommand()[0], settings.minimumHeadingVelocity);
-  EXPECT_DOUBLE_EQ(environment.getCommand()[2], settings.minimumYawRate);
+  const std::array<scalar_t, 3> minimumCommand = {settings.minimumHeadingVelocity,
+    settings.minimumLateralVelocity, settings.minimumYawRate};
+  const std::array<scalar_t, 3> maximumCommand = {settings.maximumHeadingVelocity,
+    settings.maximumLateralVelocity, settings.maximumYawRate};
+  for(size_t i = 0; i < 3; ++i) EXPECT_DOUBLE_EQ(environment.getSampledCommand()[i], minimumCommand[i]);
 
-  // 0.29 s: 3 decisions with the first command
+  // Command of the controller starts from zero and moves towards the sampled command with the maximum accelerations
+  // (in every controller step, so by the maximum acceleration times the decision period in a decision), it does not
+  // pass the sampled command
+  const std::array<scalar_t, 3> maximumChanges = {settings.maximumHeadingAcceleration * settings.decisionPeriod,
+    settings.maximumLateralAcceleration * settings.decisionPeriod, settings.maximumYawAcceleration
+    * settings.decisionPeriod};
+  std::array<scalar_t, 3> expectedCommand = {0.0, 0.0, 0.0};
+  for(const scalar_t velocity: environment.getCommand()) EXPECT_EQ(velocity, 0.0);
+  const auto expectSmoothedCommand = [&](const std::array<scalar_t, 3>& sampledCommand, size_t decision)
+  {
+    for(size_t i = 0; i < 3; ++i)
+    {
+      const scalar_t difference = sampledCommand[i] - expectedCommand[i];
+      expectedCommand[i] = std::abs(difference) <= maximumChanges[i] ? sampledCommand[i] :
+        expectedCommand[i] + std::copysign(maximumChanges[i], difference);
+      EXPECT_NEAR(environment.getCommand()[i], expectedCommand[i], 1e-9) << "decision " << decision << ", " << i;
+    }
+  };
+
+  // 0.29 s: 3 decisions with the first command, then the maximum is sampled
   maximum = true;
-  for(size_t i = 0; i < 2; ++i)
+  for(size_t i = 0; i < 3; ++i)
   {
     environment.step(action, uniform);
     ASSERT_FALSE(environment.isTerminated()) << environment.getTerminationReason();
-    EXPECT_DOUBLE_EQ(environment.getCommand()[0], settings.minimumHeadingVelocity) << "decision " << i;
+    expectSmoothedCommand(minimumCommand, i);
   }
-  environment.step(action, uniform);
-  ASSERT_FALSE(environment.isTerminated()) << environment.getTerminationReason();
-  EXPECT_DOUBLE_EQ(environment.getCommand()[0], settings.maximumHeadingVelocity);
-  EXPECT_DOUBLE_EQ(environment.getCommand()[1], settings.maximumLateralVelocity);
-  EXPECT_DOUBLE_EQ(environment.getCommand()[2], settings.maximumYawRate);
+  for(size_t i = 0; i < 3; ++i) EXPECT_DOUBLE_EQ(environment.getSampledCommand()[i], maximumCommand[i]);
 
+  // Observation has the smoothed command
   LeggedEnvironment::Observation observation;
   environment.observe(observation);
-  EXPECT_NEAR(observation[Definitions::COMMAND_INDEX], settings.maximumHeadingVelocity
-    / settings.linearVelocityScale, 1e-12);
-  EXPECT_NEAR(observation[Definitions::COMMAND_INDEX + 5], settings.maximumYawRate / settings.angularVelocityScale,
-    1e-12);
+  EXPECT_NEAR(observation[Definitions::COMMAND_INDEX], expectedCommand[0] / settings.linearVelocityScale, 1e-9);
+  EXPECT_NEAR(observation[Definitions::COMMAND_INDEX + 1], expectedCommand[1] / settings.linearVelocityScale, 1e-9);
+  EXPECT_NEAR(observation[Definitions::COMMAND_INDEX + 5], expectedCommand[2] / settings.angularVelocityScale,
+    1e-9);
 
-  // Zero command (standing in place)
+  // Towards the maximum (sampled again after every 3 decisions), reached exactly after at most 7 decisions
+  for(size_t i = 3; i < 13; ++i)
+  {
+    environment.step(action, uniform);
+    ASSERT_FALSE(environment.isTerminated()) << environment.getTerminationReason();
+    expectSmoothedCommand(maximumCommand, i);
+  }
+  for(size_t i = 0; i < 3; ++i) EXPECT_EQ(environment.getCommand()[i], maximumCommand[i]);
+
+  // Zero command (standing in place): the command stays zero
   settings.zeroCommandProbability = 1.0;
   LeggedEnvironment standing(settings, createControllerSettings(), createSimulator(controller));
   maximum = false;
   standing.reset(uniform);
+  for(const scalar_t velocity: standing.getSampledCommand()) EXPECT_EQ(velocity, 0.0);
+  standing.step(action, uniform);
   for(const scalar_t velocity: standing.getCommand()) EXPECT_EQ(velocity, 0.0);
+}
+
+// Large maximum accelerations: the command of the controller is the sampled one after the first controller step
+// (midpoints of the ranges: a small command, a step from standing to a large one can make the MPC fail)
+TEST(LeggedEnvironmentTest, commandWithoutSmoothing)
+{
+  auto settings = loadLeggedEnvironmentSettings(ENVIRONMENT_CONFIG_FILE, "legged_environment_settings", false);
+  settings.settleDuration = 0.0;
+  settings.zeroCommandProbability = 0.0;
+  settings.maximumHeadingAcceleration = settings.maximumLateralAcceleration = settings.maximumYawAcceleration = 1e9;
+  const LocomotionController controller(createControllerSettings());
+  LeggedEnvironment environment(settings, createControllerSettings(), createSimulator(controller));
+
+  const auto midpoint = [](scalar_t minimum, scalar_t maximum) {return 0.5 * (minimum + maximum);};
+  environment.reset(midpoint);
+  LeggedEnvironment::Action action;
+  action.fill(0.0);
+  environment.step(action, midpoint);
+  ASSERT_FALSE(environment.isTerminated()) << environment.getTerminationReason();
+  for(size_t i = 0; i < 3; ++i) EXPECT_EQ(environment.getCommand()[i], environment.getSampledCommand()[i]);
+  EXPECT_DOUBLE_EQ(environment.getCommand()[0], 0.5 * (settings.minimumHeadingVelocity
+    + settings.maximumHeadingVelocity));
 }
 
 // Short pushes at the center of mass of the base: start after the time between pushes, end after their duration
@@ -584,8 +666,9 @@ TEST(LeggedEnvironmentTest, observationNoise)
     / settings.jointVelocityScale, 1e-9);
   EXPECT_NEAR(observation[Definitions::TERRAIN_HEIGHTS_INDEX], settings.terrainHeightObservationNoise
     / settings.maximumTerrainHeight, 1e-9);
-  EXPECT_NEAR(observation[Definitions::COMMAND_INDEX], settings.maximumHeadingVelocity
-    / settings.linearVelocityScale, 1e-12);
+  // Command of the controller without noise (smoothed, zero after the reset)
+  EXPECT_EQ(environment.getCommand()[0], 0.0);
+  EXPECT_NEAR(observation[Definitions::COMMAND_INDEX], 0.0, 1e-12);
 
   // The same observation until the next step
   LeggedEnvironment::Observation again;
@@ -600,6 +683,9 @@ TEST(LeggedEnvironmentTest, observationNoise)
   environment.observe(observation);
   EXPECT_NEAR(observation[Definitions::GRAVITY_INDEX + 2], -1.0, 1e-9);
   EXPECT_NEAR(observation[Definitions::BASE_HEIGHT_INDEX], settings.initialBaseHeight, 1e-9);
+  EXPECT_GT(environment.getCommand()[0], 0.0);
+  EXPECT_NEAR(observation[Definitions::COMMAND_INDEX], environment.getCommand()[0] / settings.linearVelocityScale,
+    1e-12);
 }
 
 // Callback is called after every control step of a decision with the stepped simulator, an empty one is removed
@@ -646,6 +732,8 @@ TEST(LeggedEnvironmentTest, episodeStatistics)
   settings.settleDuration = 0.0;
   settings.minimumShortPushForce = settings.maximumShortPushForce = 0.0;
   settings.minimumLongPushForce = settings.maximumLongPushForce = 0.0;
+  // Sampled command in the first controller step, so the mean velocity error is the norm of the command
+  settings.maximumHeadingAcceleration = settings.maximumLateralAcceleration = settings.maximumYawAcceleration = 1e9;
   const LocomotionController controller(createControllerSettings());
   LeggedEnvironment environment(settings, createControllerSettings(), createSimulator(controller));
 

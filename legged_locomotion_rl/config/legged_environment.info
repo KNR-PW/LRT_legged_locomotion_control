@@ -79,6 +79,15 @@ legged_environment_settings
   maximumCommandDuration      6.0
   zeroCommandProbability      0.1
 
+  ; Command of the controller follows the sampled command with these maximum accelerations [m/s^2], [rad/s^2],
+  ; as the velocity smoother of the robot (nav2 velocity_smoother: max_accel [1.0, 0.6, 1.6], max_decel with minus).
+  ; It starts from zero at the reset, the observation and the reward use it. A step of the command from standing
+  ; made the MPC fail ("[SqpSolver] Failed to solve QP") in about 1 of 10 starts with 0.46 m/s or more, a ramp to
+  ; the whole command in 0.5 s did not (legged_locomotion_controller_start_test)
+  maximumHeadingAcceleration  1.0
+  maximumLateralAcceleration  0.6
+  maximumYawAcceleration      1.6
+
   ; Pushes of the simulated robot: horizontal force at the center of mass of the base in a random direction.
   ; Time between pushes [s] (from the end of a push, the first one from the first decision), a push is short
   ; (impulse) with shortPushProbability, otherwise long: force [N] and duration [s] of both kinds (duration rounded

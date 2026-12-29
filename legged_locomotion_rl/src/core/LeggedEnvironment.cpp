@@ -285,6 +285,8 @@ namespace legged_locomotion_rl
     // Errors here are errors of settings (files, CppAD libraries), not of the episode
     controller_.reset(simulator_->getState(), std::unique_ptr<terrain_model::TerrainModel>(terrain.clone()));
 
+    // Standing robot: the command of the reset controller is zero, it is smoothed towards the sampled one
+    command_.fill(0.0);
     sampleCommand(uniform);
 
     // First push after the time between pushes from the first decision
@@ -394,15 +396,37 @@ namespace legged_locomotion_rl
   void LeggedEnvironment::sampleCommand(const UniformDistribution& uniform)
   {
     const bool zeroCommand = uniform(0.0, 1.0) < settings_.zeroCommandProbability;
-    command_ = {uniform(settings_.minimumHeadingVelocity, settings_.maximumHeadingVelocity),
+    sampledCommand_ = {uniform(settings_.minimumHeadingVelocity, settings_.maximumHeadingVelocity),
       uniform(settings_.minimumLateralVelocity, settings_.maximumLateralVelocity),
       uniform(settings_.minimumYawRate, settings_.maximumYawRate)};
-    if(zeroCommand) command_.fill(0.0);
+    if(zeroCommand) sampledCommand_.fill(0.0);
 
     const scalar_t duration = uniform(settings_.minimumCommandDuration, settings_.maximumCommandDuration);
     commandDecisions_ = std::max<size_t>(1, static_cast<size_t>(std::round(duration / settings_.decisionPeriod)));
+  }
 
-    if(!terminated_)
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  /******************************************************************************************************/
+  void LeggedEnvironment::smoothCommand()
+  {
+    const scalar_t period = controller_.getControlPeriod();
+    const std::array<scalar_t, 3> maximumChanges = {settings_.maximumHeadingAcceleration * period,
+      settings_.maximumLateralAcceleration * period, settings_.maximumYawAcceleration * period};
+
+    bool changed = false;
+    for(size_t i = 0; i < command_.size(); ++i)
+    {
+      const scalar_t difference = sampledCommand_[i] - command_[i];
+      if(difference == 0.0) continue;
+
+      // Sampled command is reached exactly
+      command_[i] = std::abs(difference) <= maximumChanges[i] ? sampledCommand_[i] :
+        command_[i] + std::copysign(maximumChanges[i], difference);
+      changed = true;
+    }
+
+    if(changed)
     {
       controller_.setCommand(command_[0], command_[1], 0.0, command_[2]);
     }
@@ -592,6 +616,7 @@ namespace legged_locomotion_rl
     try
     {
       updatePush(uniform);
+      smoothCommand();
 
       const auto& command = controller_.step(simulator_->getState());
       jointTorques_ = command.jointTorques;

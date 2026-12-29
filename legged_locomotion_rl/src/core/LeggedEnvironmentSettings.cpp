@@ -103,6 +103,9 @@ namespace legged_locomotion_rl
     checkRange(settings.minimumCommandDuration, settings.maximumCommandDuration, "command duration");
     checkPositive(settings.minimumCommandDuration, "Minimum command duration");
     checkProbability(settings.zeroCommandProbability, "Zero command probability");
+    checkPositive(settings.maximumHeadingAcceleration, "Maximum heading acceleration");
+    checkPositive(settings.maximumLateralAcceleration, "Maximum lateral acceleration");
+    checkPositive(settings.maximumYawAcceleration, "Maximum yaw acceleration");
 
     checkRange(settings.minimumTimeBetweenPushes, settings.maximumTimeBetweenPushes, "time between pushes");
     checkNotNegative(settings.minimumTimeBetweenPushes, "Minimum time between pushes");
@@ -252,6 +255,9 @@ namespace legged_locomotion_rl
     load("minimumCommandDuration", settings.minimumCommandDuration);
     load("maximumCommandDuration", settings.maximumCommandDuration);
     load("zeroCommandProbability", settings.zeroCommandProbability);
+    load("maximumHeadingAcceleration", settings.maximumHeadingAcceleration);
+    load("maximumLateralAcceleration", settings.maximumLateralAcceleration);
+    load("maximumYawAcceleration", settings.maximumYawAcceleration);
 
     load("minimumTimeBetweenPushes", settings.minimumTimeBetweenPushes);
     load("maximumTimeBetweenPushes", settings.maximumTimeBetweenPushes);

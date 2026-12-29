@@ -58,6 +58,13 @@ namespace legged_locomotion_rl
     ocs2::scalar_t maximumCommandDuration = 1.0;
     ocs2::scalar_t zeroCommandProbability = 0.0;
 
+    // Command of the controller follows the sampled command with these maximum accelerations (positive): heading,
+    // lateral [m/s^2], yaw [rad/s^2], as a velocity smoother of the robot (e.g. nav2 velocity_smoother with max_accel
+    // and -max_decel equal to them). It starts from zero at the reset. Observation and reward use this command
+    ocs2::scalar_t maximumHeadingAcceleration = 1.0;
+    ocs2::scalar_t maximumLateralAcceleration = 1.0;
+    ocs2::scalar_t maximumYawAcceleration = 1.0;
+
     // Pushes of the simulated robot: horizontal force at the center of mass of the base in a random direction of
     // the world frame. Time between pushes is uniform in its range [s] (from the end of a push, the first one from
     // the first decision). A push is short (impulse) with shortPushProbability, otherwise long: force [N] and

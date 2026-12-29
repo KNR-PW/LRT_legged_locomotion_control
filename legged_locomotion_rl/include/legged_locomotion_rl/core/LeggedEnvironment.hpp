@@ -50,6 +50,10 @@ namespace legged_locomotion_rl
    * zero), the base is pushed (short and long pushes) and the observation is noisy (the controller gets the
    * exact simulator state).
    *
+   * Velocity command: the sampled command is smoothed with maximum accelerations (as a velocity smoother of the
+   * robot, starting from zero at the reset) at every controller step. The controller, the observation and the
+   * reward get the smoothed command (getCommand()).
+   *
    * Joints and end effectors are in the order of the controller (robot model of the MPC: joints of the URDF,
    * end effectors of endEffectorThreeDofNames, then endEffectorSixDofNames), every element of the action and the
    * observation has a name with the joint or end effector name (getActionNames(), getObservationNames()).
@@ -192,8 +196,11 @@ namespace legged_locomotion_rl
       /** Start place of the episode */
       const StartPlace& getStartPlace() const { return simulator_->getStartPlaces()[startPlaceIndex_]; }
 
-      /** Current base velocity command: heading, lateral, yaw rate */
+      /** Base velocity command of the controller (smoothed sampled command): heading, lateral, yaw rate */
       const std::array<ocs2::scalar_t, 3>& getCommand() const { return command_; }
+
+      /** Last sampled base velocity command, the smoothed command moves towards it: heading, lateral, yaw rate */
+      const std::array<ocs2::scalar_t, 3>& getSampledCommand() const { return sampledCommand_; }
 
       /** Current push force at the center of mass of the base in the world frame [N] (zero without a push) */
       const legged_locomotion_controller::vector3_t& getPushForce() const { return pushForce_; }
@@ -215,8 +222,12 @@ namespace legged_locomotion_rl
       // Sets the gait and the virtual wrench of the action
       void applyAction(const Action& action);
 
-      // New velocity command and its duration in decisions, given to the controller
+      // New sampled velocity command and its duration in decisions
       void sampleCommand(const UniformDistribution& uniform);
+
+      // Moves the command of the controller towards the sampled one with the maximum accelerations for one controller
+      // period, gives it to the controller when it changes
+      void smoothCommand();
 
       // Starts and ends pushes at the current simulator time
       void updatePush(const UniformDistribution& uniform);
@@ -255,7 +266,9 @@ namespace legged_locomotion_rl
       ActionNames actionNames_;
       ObservationNames observationNames_;
 
+      // Smoothed command of the controller and the last sampled command
       std::array<ocs2::scalar_t, 3> command_ = {0.0, 0.0, 0.0};
+      std::array<ocs2::scalar_t, 3> sampledCommand_ = {0.0, 0.0, 0.0};
       // Decisions left until a new command
       size_t commandDecisions_ = 0;
 

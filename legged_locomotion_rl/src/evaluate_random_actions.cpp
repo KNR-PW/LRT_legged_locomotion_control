@@ -529,8 +529,10 @@ namespace
         std::istringstream stream(history.str());
         for(std::string line; std::getline(stream, line);) lines.push_back(line);
         std::ostringstream report;
+        // Sampled command (the history has the smoothed command of the controller)
+        const auto& sampledCommand = environment.getSampledCommand();
         report << "FALL " << environment.getStartPlace().name << ", decision " << length << ", command "
-          << environment.getCommand()[0] << " " << environment.getCommand()[1] << " " << environment.getCommand()[2]
+          << sampledCommand[0] << " " << sampledCommand[1] << " " << sampledCommand[2]
           << ": " << environment.getTerminationReason() << "\n";
         for(size_t i = lines.size() > 12 ? lines.size() - 12 : 0; i < lines.size(); ++i) report << lines[i] << "\n";
         if(endEffectorHistory)
