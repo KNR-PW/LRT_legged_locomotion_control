@@ -47,10 +47,10 @@ namespace legged_locomotion_mpc
        * Constructor
        * @param [in] info: Floating Base model info.
        * @param [in] jointNominalPositions: Nominal joint positions.
-       * @param [in] jointPositionUpperLimits: Maximum joint positions.
-       * @param [in] jointPositionLowerLimits: Minimum joint positions.
+       * @param [in] jointPositionUpperLimits: Maximum joint positions of the MPC (joint_limits, see JointLimits).
+       * @param [in] jointPositionLowerLimits: Minimum joint positions of the MPC (joint_limits).
        * @param [in] jointNominalVelocities: Nominal joint velocities.
-       * @param [in] jointVelocityLimits: Maximum actuator velocities (URDF velocity limits, actuator i has the
+       * @param [in] jointVelocityLimits: Maximum actuator velocities of the MPC (joint_limits, actuator i has the
        * index of joint i).
        * @param [in] jointToActuatorVelocityMap: dq_a = V dq_j (JointTransmissions::getJointToActuatorVelocityMap())
        * @param [in] settings: Relaxed barrier penalty settings 

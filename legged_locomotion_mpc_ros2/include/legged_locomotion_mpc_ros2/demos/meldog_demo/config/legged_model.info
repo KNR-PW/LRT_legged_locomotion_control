@@ -133,6 +133,108 @@ legged_collision_settings
   maxSphereNeighbours 10
 }
 
+; Limits of the actuated joints for the MPC, required for every joint by name, never wider than the URDF
+; limits (the loader checks them): position limits of the joints [rad], velocity [rad/s] and torque [Nm]
+; limits of the actuators (actuator of joint i, see joint_transmissions)
+joint_limits
+{
+  LFT_joint
+  {
+    lowerPosition -0.7853981633974483
+    upperPosition 0.7853981633974483
+    velocity      18.906274745776084
+    torque        34.895
+  }
+
+  LFH_joint
+  {
+    lowerPosition -1.57
+    upperPosition 0.0
+    velocity      18.906274745776084
+    torque        34.895
+  }
+
+  LFK_joint
+  {
+    lowerPosition -2.792526803190927
+    upperPosition 2.792526803190927
+    velocity      18.906274745776084
+    torque        34.895
+  }
+
+  RFT_joint
+  {
+    lowerPosition -0.7853981633974483
+    upperPosition 0.7853981633974483
+    velocity      18.906274745776084
+    torque        34.895
+  }
+
+  RFH_joint
+  {
+    lowerPosition -1.57
+    upperPosition 0.0
+    velocity      18.906274745776084
+    torque        34.895
+  }
+
+  RFK_joint
+  {
+    lowerPosition -2.792526803190927
+    upperPosition 2.792526803190927
+    velocity      18.906274745776084
+    torque        34.895
+  }
+
+  LRT_joint
+  {
+    lowerPosition -0.7853981633974483
+    upperPosition 0.7853981633974483
+    velocity      18.906274745776084
+    torque        34.895
+  }
+
+  LRH_joint
+  {
+    lowerPosition -1.57
+    upperPosition 0.0
+    velocity      18.906274745776084
+    torque        34.895
+  }
+
+  LRK_joint
+  {
+    lowerPosition -2.792526803190927
+    upperPosition 2.792526803190927
+    velocity      18.906274745776084
+    torque        34.895
+  }
+
+  RRT_joint
+  {
+    lowerPosition -0.7853981633974483
+    upperPosition 0.7853981633974483
+    velocity      18.906274745776084
+    torque        34.895
+  }
+
+  RRH_joint
+  {
+    lowerPosition -1.57
+    upperPosition 0.0
+    velocity      18.906274745776084
+    torque        34.895
+  }
+
+  RRK_joint
+  {
+    lowerPosition -2.792526803190927
+    upperPosition 2.792526803190927
+    velocity      18.906274745776084
+    torque        34.895
+  }
+}
+
 joint_limits_soft_constraint_settings
 {
   mu 0.1
@@ -145,9 +247,6 @@ joint_torque_limits_soft_constraint_settings
   mu 0.1
 
   delta 0.01
-
-  ; MPC torque limits = URDF effort limits * torqueLimitScale, in (0, 1], required
-  torqueLimitScale 1.0
 }
 
 self_collison_avoidance_soft_constraint_settings

@@ -46,19 +46,13 @@ namespace legged_locomotion_mpc
       struct Settings
       {
         ocs2::RelaxedBarrierPenalty::Config barrierSettings;
-
-        /**
-         * Torque limits of the MPC are the URDF effort limits times this scale, in (0, 1] (required).
-         * Scale below 1.0 leaves a margin for the whole body controller (dynamics of the legs, not in the
-         * static torque approximation of the MPC). 1.0: URDF limits
-         */
-        ocs2::scalar_t torqueLimitScale = 1.0;
       };
-    
+
       /**
        * @param [in] info: floating base model info
        * @param [in] nominalTorques: nominal joint torques (offset of the cost)
-       * @param [in] torqueLimits: actuator torque limits (URDF effort limits, actuator i has the index of joint i)
+       * @param [in] torqueLimits: actuator torque limits of the MPC (joint_limits, see JointLimits, actuator i has
+       * the index of joint i), positive
        * @param [in] jointToActuatorTorqueMap: tau_a = T tau_j (JointTransmissions::getJointToActuatorEffortMap())
        * @param [in] settings: settings
        */

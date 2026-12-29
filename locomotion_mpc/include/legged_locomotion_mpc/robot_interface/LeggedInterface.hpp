@@ -30,6 +30,7 @@
 
 #include <floating_base_model/FloatingBaseModelInfo.hpp>
 
+#include <legged_locomotion_mpc/common/JointLimits.hpp>
 #include <legged_locomotion_mpc/common/Types.hpp>
 #include <legged_locomotion_mpc/common/ModelSettings.hpp>
 #include <legged_locomotion_mpc/collision/CollisionSettings.hpp>
@@ -177,6 +178,12 @@ namespace legged_locomotion_mpc
       const floating_base_model::FloatingBaseModelInfo& floatingBaseModelInfo() const;
 
       /**
+       * @brief Get limits of the actuated joints of the MPC (joint_limits of the model file)
+       * @return const reference to the joint limits
+       */
+      const JointLimits& jointLimits() const;
+
+      /**
        * @brief Get PinocchioInterface
        * @return const reference to the PinocchioInterface
        */
@@ -246,6 +253,7 @@ namespace legged_locomotion_mpc
       ModelSettings modelSettings_;
       collision::CollisionSettings collisionSettings_;
       floating_base_model::FloatingBaseModelInfo floatingBaseModelInfo_;
+      JointLimits jointLimits_;
 
       ocs2::ddp::Settings ddpSettings_;
       ocs2::mpc::Settings mpcSettings_;

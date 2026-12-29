@@ -130,7 +130,9 @@ TEST(LeggedReferenceManagerTest, getContactFlags)
   SwingTrajectoryPlanner swingPlanner(modelInfo, swingStaticSettings, 
     swingDynamicSettings, forwardKinematics, penalty);
 
-  JointTrajectoryPlanner jointPlanner(modelInfo, std::move(kinematicsSolver));
+  const auto jointLimits = getRobotModelJointLimits(kinematicsSolver.getPinocchioModel(),
+    modelInfo.actuatedDofNum);
+  JointTrajectoryPlanner jointPlanner(modelInfo, std::move(kinematicsSolver), jointLimits);
 
   PinocchioWeightCompensator compensator(interface, modelInfo);
   ContactForceWrenchTrajectoryPlanner forcePlanner(compensator, ContactForceWrenchTrajectoryPlanner::Settings());
@@ -309,7 +311,9 @@ TEST(LeggedReferenceManagerTest, getTerrainModel)
   SwingTrajectoryPlanner swingPlanner(modelInfo, swingStaticSettings, 
     swingDynamicSettings, forwardKinematics, penalty);
 
-  JointTrajectoryPlanner jointPlanner(modelInfo, std::move(kinematicsSolver));
+  const auto jointLimits = getRobotModelJointLimits(kinematicsSolver.getPinocchioModel(),
+    modelInfo.actuatedDofNum);
+  JointTrajectoryPlanner jointPlanner(modelInfo, std::move(kinematicsSolver), jointLimits);
 
   PinocchioWeightCompensator compensator(interface, modelInfo);
   ContactForceWrenchTrajectoryPlanner forcePlanner(compensator, ContactForceWrenchTrajectoryPlanner::Settings());
@@ -482,7 +486,9 @@ TEST(LeggedReferenceManagerTest, getEndEffectorTrajectoryPoint)
   SwingTrajectoryPlanner swingPlanner(modelInfo, swingStaticSettings, 
     swingDynamicSettings, forwardKinematics, penalty);
 
-  JointTrajectoryPlanner jointPlanner(modelInfo, std::move(kinematicsSolver));
+  const auto jointLimits = getRobotModelJointLimits(kinematicsSolver.getPinocchioModel(),
+    modelInfo.actuatedDofNum);
+  JointTrajectoryPlanner jointPlanner(modelInfo, std::move(kinematicsSolver), jointLimits);
 
   PinocchioWeightCompensator compensator(interface, modelInfo);
   ContactForceWrenchTrajectoryPlanner forcePlanner(compensator, ContactForceWrenchTrajectoryPlanner::Settings());
@@ -675,7 +681,9 @@ TEST(LeggedReferenceManagerTest, getEndEffectorConstraintMatrixes)
   SwingTrajectoryPlanner swingPlanner(modelInfo, swingStaticSettings, 
     swingDynamicSettings, forwardKinematics, penalty);
 
-  JointTrajectoryPlanner jointPlanner(modelInfo, std::move(kinematicsSolver));
+  const auto jointLimits = getRobotModelJointLimits(kinematicsSolver.getPinocchioModel(),
+    modelInfo.actuatedDofNum);
+  JointTrajectoryPlanner jointPlanner(modelInfo, std::move(kinematicsSolver), jointLimits);
 
   PinocchioWeightCompensator compensator(interface, modelInfo);
   ContactForceWrenchTrajectoryPlanner forcePlanner(compensator, ContactForceWrenchTrajectoryPlanner::Settings());

@@ -119,6 +119,156 @@ legged_collision_settings
   maxSphereNeighbours 10
 }
 
+; Limits of the actuated joints for the MPC, required for every joint by name, never wider than the URDF
+; limits (the loader checks them): position limits of the joints [rad], velocity [rad/s] and torque [Nm]
+; limits of the actuators (actuator of joint i, see joint_transmissions)
+joint_limits
+{
+  LTz
+  {
+    lowerPosition -1.5707963267948966
+    upperPosition 1.5707963267948966
+    velocity      6.597
+    torque        6.0
+  }
+
+  LTx
+  {
+    lowerPosition -1.5707963267948966
+    upperPosition 1.5707963267948966
+    velocity      6.597
+    torque        6.0
+  }
+
+  LTy
+  {
+    lowerPosition -1.5707963267948966
+    upperPosition 1.5707963267948966
+    velocity      6.597
+    torque        6.0
+  }
+
+  LSy
+  {
+    lowerPosition -1.5707963267948966
+    upperPosition 1.5707963267948966
+    velocity      6.597
+    torque        6.0
+  }
+
+  LFy
+  {
+    lowerPosition -1.5707963267948966
+    upperPosition 1.5707963267948966
+    velocity      6.597
+    torque        6.0
+  }
+
+  LFx
+  {
+    lowerPosition -1.5707963267948966
+    upperPosition 1.5707963267948966
+    velocity      6.597
+    torque        6.0
+  }
+
+  RTz
+  {
+    lowerPosition -1.5707963267948966
+    upperPosition 1.5707963267948966
+    velocity      6.597
+    torque        6.0
+  }
+
+  RTx
+  {
+    lowerPosition -1.5707963267948966
+    upperPosition 1.5707963267948966
+    velocity      6.597
+    torque        6.0
+  }
+
+  RTy
+  {
+    lowerPosition -1.5707963267948966
+    upperPosition 1.5707963267948966
+    velocity      6.597
+    torque        6.0
+  }
+
+  RSy
+  {
+    lowerPosition -1.5707963267948966
+    upperPosition 1.5707963267948966
+    velocity      6.597
+    torque        6.0
+  }
+
+  RFy
+  {
+    lowerPosition -1.5707963267948966
+    upperPosition 1.5707963267948966
+    velocity      6.597
+    torque        6.0
+  }
+
+  RFx
+  {
+    lowerPosition -1.5707963267948966
+    upperPosition 1.5707963267948966
+    velocity      6.597
+    torque        6.0
+  }
+
+  LAy
+  {
+    lowerPosition -3.141592653589793
+    upperPosition 3.141592653589793
+    velocity      5.76
+    torque        2.5
+  }
+
+  LAx
+  {
+    lowerPosition -3.141592653589793
+    upperPosition 3.141592653589793
+    velocity      5.76
+    torque        2.5
+  }
+
+  LFAy
+  {
+    lowerPosition -1.5707963267948966
+    upperPosition 1.5707963267948966
+    velocity      5.76
+    torque        2.5
+  }
+
+  RAy
+  {
+    lowerPosition -3.141592653589793
+    upperPosition 3.141592653589793
+    velocity      5.76
+    torque        2.5
+  }
+
+  RAx
+  {
+    lowerPosition -3.141592653589793
+    upperPosition 3.141592653589793
+    velocity      5.76
+    torque        2.5
+  }
+
+  RFAy
+  {
+    lowerPosition -1.5707963267948966
+    upperPosition 1.5707963267948966
+    velocity      5.76
+    torque        2.5
+  }
+}
+
 joint_limits_soft_constraint_settings
 {
   mu 0.5
@@ -131,9 +281,6 @@ joint_torque_limits_soft_constraint_settings
   mu 0.5
 
   delta 0.005
-
-  ; MPC torque limits = URDF effort limits * torqueLimitScale, in (0, 1], required
-  torqueLimitScale 1.0
 }
 
 self_collison_avoidance_soft_constraint_settings

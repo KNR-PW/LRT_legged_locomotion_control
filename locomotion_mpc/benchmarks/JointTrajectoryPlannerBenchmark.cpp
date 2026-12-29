@@ -40,7 +40,9 @@ static void JointTrajectoryPlanner_UPDATE(benchmark::State & state)
   ocs2::PinocchioInterface interface = createPinocchioInterfaceFromUrdfFile(urdfPathName, baseLink);
   const FloatingBaseModelInfo modelInfo = createFloatingBaseModelInfo(interface, meldog3DofContactNames, meldog6DofContactNames);
 
-  JointTrajectoryPlanner planner(modelInfo, std::move(kinematicsSolver));
+  const auto jointLimits = getRobotModelJointLimits(kinematicsSolver.getPinocchioModel(),
+    modelInfo.actuatedDofNum);
+  JointTrajectoryPlanner planner(modelInfo, std::move(kinematicsSolver), jointLimits);
   
   std::string modelName = "meldogForwardKinematics";
   PinocchioForwardEndEffectorKinematicsCppAd forwardKinematics(interface, 

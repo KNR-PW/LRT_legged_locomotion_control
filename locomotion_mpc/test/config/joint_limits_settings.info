@@ -1,0 +1,101 @@
+; Limits of the actuated joints for the MPC, required for every joint by name, never wider than the URDF
+; limits (the loader checks them): position limits of the joints [rad], velocity [rad/s] and torque [Nm]
+; limits of the actuators (actuator of joint i, see joint_transmissions)
+joint_limits
+{
+  LFT_joint
+  {
+    lowerPosition -0.7853981633974483
+    upperPosition 0.7853981633974483
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  LFH_joint
+  {
+    lowerPosition -1.57
+    upperPosition 0.0
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  LFK_joint
+  {
+    lowerPosition 0.3
+    upperPosition 2.792526803190927
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  RFT_joint
+  {
+    lowerPosition -0.7853981633974483
+    upperPosition 0.7853981633974483
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  RFH_joint
+  {
+    lowerPosition -1.57
+    upperPosition 0.0
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  RFK_joint
+  {
+    lowerPosition 0.3
+    upperPosition 2.792526803190927
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  LRT_joint
+  {
+    lowerPosition -0.7853981633974483
+    upperPosition 0.7853981633974483
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  LRH_joint
+  {
+    lowerPosition -1.57
+    upperPosition 0.0
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  LRK_joint
+  {
+    lowerPosition 0.3
+    upperPosition 2.792526803190927
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  RRT_joint
+  {
+    lowerPosition -0.7853981633974483
+    upperPosition 0.7853981633974483
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  RRH_joint
+  {
+    lowerPosition -1.57
+    upperPosition 0.0
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  RRK_joint
+  {
+    lowerPosition 0.3
+    upperPosition 2.792526803190927
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+}

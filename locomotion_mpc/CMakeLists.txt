@@ -48,6 +48,7 @@ add_library(${PROJECT_NAME}
   src/common/Utils.cpp
   src/common/ModelSettings.cpp
   src/common/ModelHelperFunctions.cpp
+  src/common/JointLimits.cpp
 
   src/kinematics/PinocchioForwardEndEffectorKinematicsCppAd.cpp
   src/torque_approx/PinocchioTorqueApproximationCppAd.cpp
@@ -169,6 +170,7 @@ if(BUILD_TESTING)
         test/common/EulerTransformsTest.cpp
         test/common/ModelSettingsTest.cpp
         test/common/MpcSolutionMonitorTest.cpp
+        test/common/JointLimitsTest.cpp
   )
   ament_target_dependencies(${PROJECT_NAME}_test_common ${THIS_PACKAGE_DEPENDS})
   target_include_directories(${PROJECT_NAME}_test_common PRIVATE test/include)

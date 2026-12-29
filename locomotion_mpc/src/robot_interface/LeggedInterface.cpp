@@ -115,8 +115,13 @@ namespace legged_locomotion_mpc
     // Setup floating base model info
     const auto& endEffectorThreeDofNames = modelSettings_.endEffectorThreeDofNames;
     const auto& endEffectorSixDofNames = modelSettings_.endEffectorSixDofNames;
-    floatingBaseModelInfo_ = createFloatingBaseModelInfo(*pinocchioInterfacePtr_, 
+    floatingBaseModelInfo_ = createFloatingBaseModelInfo(*pinocchioInterfacePtr_,
       endEffectorThreeDofNames, endEffectorSixDofNames);
+
+    // Limits of the actuated joints of the MPC (required for every joint, not wider than the URDF limits)
+    const auto& model = pinocchioInterfacePtr_->getModel();
+    jointLimits_ = loadJointLimits(modelFile, floating_base_model::getActuatedJointNames(model),
+      getRobotModelJointLimits(model, floatingBaseModelInfo_.actuatedDofNum), "joint_limits", verbose);
 
     // Load MPC settings
     mpcSettings_ = mpc::loadSettings(taskFile, "mpc", verbose);
@@ -210,6 +215,11 @@ namespace legged_locomotion_mpc
   const FloatingBaseModelInfo& LeggedInterface::floatingBaseModelInfo() const
   {
     return floatingBaseModelInfo_;
+  }
+
+  const JointLimits& LeggedInterface::jointLimits() const
+  {
+    return jointLimits_;
   }
 
   const PinocchioInterface& LeggedInterface::pinocchioInterface() const
@@ -326,9 +336,9 @@ namespace legged_locomotion_mpc
     MultiEndEffectorKinematics inverseKinematicsSolver(urdfFile, kinematicModelSettings, 
       inverseSolverSettings, inverseSolverName);
 
-    // Setup joint trajectory planner
-    JointTrajectoryPlanner jointPlanner(floatingBaseModelInfo_, 
-      std::move(inverseKinematicsSolver));
+    // Setup joint trajectory planner (joint positions and velocities clipped to the limits of the MPC)
+    JointTrajectoryPlanner jointPlanner(floatingBaseModelInfo_,
+      std::move(inverseKinematicsSolver), jointLimits_);
 
     // Setup contact force wrench trajectory planner
     const auto contactForceWrenchPlannerSettings = loadContactForceWrenchPlannerSettings(modelFile,
@@ -400,7 +410,8 @@ namespace legged_locomotion_mpc
     const std::string modelFolderCppAd = modelSettings_.modelFolderCppAd;
 
     // Joint to actuator maps of transmissions (required field, empty lists: actuators = joints). Torques and
-    // velocities are weighted and limited for actuators, URDF limits of joint i are limits of actuator i
+    // velocities are weighted and limited for actuators, velocity and torque limits of joint i (joint_limits) are
+    // limits of actuator i
     const floating_base_model::JointTransmissions jointTransmissions(
       floating_base_model::getActuatedJointNames(pinocchioInterfacePtr_->getModel()),
       floating_base_model::loadJointTransmissionsSettings(modelFile, "joint_transmissions", verbose));
@@ -575,13 +586,10 @@ namespace legged_locomotion_mpc
       const vector_t jointNominalVelocities = vector_t::Zero(
         floatingBaseModelInfo_.actuatedDofNum);
 
-      const auto& model = pinocchioInterfacePtr_->getModel();
-      const vector_t jointMaxPositions = model.upperPositionLimit.segment(7, 
-        floatingBaseModelInfo_.actuatedDofNum);
-      const vector_t jointMinPositions = model.lowerPositionLimit.segment(7, 
-        floatingBaseModelInfo_.actuatedDofNum);
-      const vector_t jointMaxVelocity =  model.velocityLimit.segment(6, 
-        floatingBaseModelInfo_.actuatedDofNum);
+      // Limits of the MPC (joint_limits): joint positions, actuator velocities
+      const vector_t& jointMaxPositions = jointLimits_.upperPositions;
+      const vector_t& jointMinPositions = jointLimits_.lowerPositions;
+      const vector_t& jointMaxVelocity = jointLimits_.velocities;
 
       const auto jointLimitsSettings = 
         loadJointLimitsSoftConstraintSettings(modelFile, 
@@ -598,10 +606,9 @@ namespace legged_locomotion_mpc
 
     if(interfaceSettings_.useJointTorqueLimitsSoftConstraint)
     {
-      const auto& model = pinocchioInterfacePtr_->getModel();
-      const vector_t jointMaxTorque =  model.effortLimit.segment(6, 
-        floatingBaseModelInfo_.actuatedDofNum);
-      
+      // Actuator torque limits of the MPC (joint_limits)
+      const vector_t& jointMaxTorque = jointLimits_.torques;
+
       // Get nominal joint torques
       const vector_t nominalTorques = torqueApproximator_->getValue(currentState, 
         currentInput);

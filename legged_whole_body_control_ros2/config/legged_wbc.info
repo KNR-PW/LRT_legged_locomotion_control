@@ -189,7 +189,7 @@ wbc_base_settings
   }
 
   ; Torque limits = URDF effort limits * torqueLimitScale, in (0, 1], required with useTorqueLimitsTask.
-  ; 1.0: full limits, the margin is in the MPC (joint_torque_limits_soft_constraint_settings.torqueLimitScale).
+  ; 1.0: full limits, the margin is in the MPC (torques of joint_limits in legged_model.info).
   ; With 0.75 here (26.2 Nm) knees were at the WBC limit 5-10 % of time and 8 % of touchdowns were late (bag_215413)
   torqueLimitsSettings
   {

@@ -97,7 +97,9 @@ static void LeggedReferenceManager_PRESOLVE(benchmark::State & state)
   SwingTrajectoryPlanner swingPlanner(modelInfo, swingStaticSettings, 
     swingDynamicSettings, forwardKinematics);
 
-  JointTrajectoryPlanner jointPlanner(modelInfo, std::move(kinematicsSolver));
+  const auto jointLimits = getRobotModelJointLimits(kinematicsSolver.getPinocchioModel(),
+    modelInfo.actuatedDofNum);
+  JointTrajectoryPlanner jointPlanner(modelInfo, std::move(kinematicsSolver), jointLimits);
 
   PinocchioWeightCompensator compensator(interface, modelInfo);
   ContactForceWrenchTrajectoryPlanner forcePlanner(compensator,ContactForceWrenchTrajectoryPlanner::Settings());

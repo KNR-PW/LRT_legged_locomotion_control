@@ -28,6 +28,7 @@
 
 #include <floating_base_model/FloatingBaseModelInfo.hpp>
 
+#include <legged_locomotion_mpc/common/JointLimits.hpp>
 #include <legged_locomotion_mpc/common/Types.hpp>
 #include <legged_locomotion_mpc/locomotion/SwingTrajectoryPlanner.hpp>
 
@@ -39,8 +40,15 @@ namespace legged_locomotion_mpc
     {
       public:
 
+        /**
+         * @param [in] modelInfo: floating base model info
+         * @param [in] kinematicsSolver: inverse kinematics of the end effectors
+         * @param [in] jointLimits: limits of the MPC (joint_limits, see JointLimits) in the joint order of the
+         * kinematics model: joint positions and velocities of the plan are clipped to them
+         */
         JointTrajectoryPlanner(floating_base_model::FloatingBaseModelInfo modelInfo,
-          multi_end_effector_kinematics::MultiEndEffectorKinematics&& kinematicsSolver);
+          multi_end_effector_kinematics::MultiEndEffectorKinematics&& kinematicsSolver,
+          const JointLimits& jointLimits);
         
         using position_trajectories = std::vector<std::vector<vector3_t>>;
         using velocity_trajectories = std::vector<std::vector<vector3_t>>;

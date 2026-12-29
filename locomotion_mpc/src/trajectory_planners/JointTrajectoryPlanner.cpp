@@ -41,12 +41,13 @@ namespace legged_locomotion_mpc
 
     JointTrajectoryPlanner::JointTrajectoryPlanner(
       FloatingBaseModelInfo modelInfo,
-      MultiEndEffectorKinematics&& kinematicsSolver): 
+      MultiEndEffectorKinematics&& kinematicsSolver,
+      const JointLimits& jointLimits):
         modelInfo_(std::move(modelInfo)),
         kinematicsSolver_(std::move(kinematicsSolver)),
-        jointPositionUpperLimits_(kinematicsSolver_.getPinocchioModel().upperPositionLimit),
-        jointPositionLowerLimits_(kinematicsSolver_.getPinocchioModel().lowerPositionLimit),
-        jointVelocityLimits_(kinematicsSolver_.getPinocchioModel().velocityLimit)
+        jointPositionUpperLimits_(jointLimits.upperPositions),
+        jointPositionLowerLimits_(jointLimits.lowerPositions),
+        jointVelocityLimits_(jointLimits.velocities)
       {
         if(jointPositionUpperLimits_.size() != modelInfo_.actuatedDofNum)
         {

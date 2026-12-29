@@ -121,6 +121,113 @@ legged_collision_settings
   maxSphereNeighbours 10
 }
 
+; Limits of the actuated joints for the MPC, required for every joint by name, never wider than the URDF
+; limits (the loader checks them): position limits of the joints [rad], velocity [rad/s] and torque [Nm]
+; limits of the actuators (actuator of joint i, see joint_transmissions)
+; Meldog: knees only bent [0.3, 2.7925] rad (URDF: +-2.7925). With the symmetric range the MPC planned inverted
+; knees through the straight leg, where the stance velocity constraint of the rolling foot is singular, and the
+; QP failed at starts from standing (legged_locomotion_controller_start_test). Torques 26.17125 Nm = 0.75 of the
+; URDF effort: margin for the WBC (in a flying bound, 1.67 Hz, swing 0.55, bag_180013, front hip torques were at
+; the 34.9 Nm limit in the WBC 13-17 % of time; 0.85 of the effort: 29.7 Nm)
+joint_limits
+{
+  LFT_joint
+  {
+    lowerPosition -1.0471975511965976
+    upperPosition 1.0471975511965976
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  LFH_joint
+  {
+    lowerPosition -6.283185307179586
+    upperPosition 6.283185307179586
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  LFK_joint
+  {
+    lowerPosition 0.3
+    upperPosition 2.792526803190927
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  RFT_joint
+  {
+    lowerPosition -1.0471975511965976
+    upperPosition 1.0471975511965976
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  RFH_joint
+  {
+    lowerPosition -6.283185307179586
+    upperPosition 6.283185307179586
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  RFK_joint
+  {
+    lowerPosition 0.3
+    upperPosition 2.792526803190927
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  LRT_joint
+  {
+    lowerPosition -1.0471975511965976
+    upperPosition 1.0471975511965976
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  LRH_joint
+  {
+    lowerPosition -6.283185307179586
+    upperPosition 6.283185307179586
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  LRK_joint
+  {
+    lowerPosition 0.3
+    upperPosition 2.792526803190927
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  RRT_joint
+  {
+    lowerPosition -1.0471975511965976
+    upperPosition 1.0471975511965976
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  RRH_joint
+  {
+    lowerPosition -6.283185307179586
+    upperPosition 6.283185307179586
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+
+  RRK_joint
+  {
+    lowerPosition 0.3
+    upperPosition 2.792526803190927
+    velocity      18.906274745776084
+    torque        26.17125
+  }
+}
+
 joint_limits_soft_constraint_settings
 {
   mu 0.1
@@ -133,11 +240,6 @@ joint_torque_limits_soft_constraint_settings
   mu 0.1
 
   delta 0.01
-
-  ; MPC torque limits = URDF effort limits * torqueLimitScale, in (0, 1], required. Margin for the WBC:
-  ; in a flying bound (1.67 Hz, swing 0.55, bag_180013) front hip torques were at the 34.9 Nm limit
-  ; in the WBC 13-17 % of time. 0.85: 29.7 Nm
-  torqueLimitScale 0.75
 }
 
 self_collison_avoidance_soft_constraint_settings
@@ -619,10 +721,11 @@ swing_planner_dynamic_settings
 ;
 ; Transmissions between joints and actuators (ros2_control transmission_interface), required, empty lists:
 ; every joint is driven directly by its actuator. Actuator i has the index of joint i (first actuator of a two joint
-; transmission: first joint). Actuators are taken at the outputs of their gearboxes (n_a tau_a, dq_a / n_a), so URDF
-; effort and velocity limits of joint i (joint side) are limits of actuator i, torque weights of joint i are weights
-; of actuator i, and actuator reductions (n_a, simple reduction) do not change the optimization. Used for torques
-; (tau_out = T tau_j) and velocities (dq_out = T^-T dq_j, conservation of energy), positions stay in joint space.
+; transmission: first joint). Actuators are taken at the outputs of their gearboxes (n_a tau_a, dq_a / n_a), so the
+; velocity and torque limits of joint i (joint_limits, joint side) are limits of actuator i, torque weights of joint i
+; are weights of actuator i, and actuator reductions (n_a, simple reduction) do not change the optimization. Used
+; for torques (tau_out = T tau_j) and velocities (dq_out = T^-T dq_j, conservation of energy), positions stay in
+; joint space.
 ; Reductions: finite, not zero, sign is the direction.
 ;   simple:           tau_j = n tau_a, dq_j = dq_a / n
 ;   differential:     tau_j1 = n_j1 (n_a1 tau_a1 + n_a2 tau_a2), tau_j2 = n_j2 (n_a1 tau_a1 - n_a2 tau_a2)
