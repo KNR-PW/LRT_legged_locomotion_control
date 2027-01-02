@@ -263,31 +263,35 @@ terrain_avoidance_soft_constraint_settings
   }
 }
 
+; Meldog: delta and safetyRadius 0.02 instead of 0.05 reduced episodes with a fall in MuJoCo (terrain grid, steps up to
+; 12 cm, the same 810 episodes) from 35 % to 26 % with randomized robot, friction and pushes and from 7 % to 5 % without
+; them. delta 0.005 was worse than 0.02 (30 % and 6 %), mostly on low rubble. The map was exact: errors of the map on
+; the robot leave less margin to edges with the smaller safetyRadius
 end_effector_soft_constraint_settings
 {
   RFF_link
   {
-    safetyRadius 0.05
+    safetyRadius 0.02
   }
 
   RRF_link
   {
-    safetyRadius 0.05
+    safetyRadius 0.02
   }
 
   LRF_link
   {
-    safetyRadius 0.05
+    safetyRadius 0.02
   }
   
   LFF_link
   {
-    safetyRadius 0.05
+    safetyRadius 0.02
   }
 
   mu 0.1
 
-  delta 0.05
+  delta 0.02
 }
 
 force_friction_cone_soft_constraint_settings
