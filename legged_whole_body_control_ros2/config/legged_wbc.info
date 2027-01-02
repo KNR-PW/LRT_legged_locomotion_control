@@ -219,10 +219,14 @@ wbc_base_settings
   ; the contacts carry its planned force (the base tracking decides forces). Off: in MuJoCo the support while searching
   ; rose from 80 % to 85 % of the planned one, but with randomized robot, friction and pushes episodes were shorter
   ; (69.3 against 75.6 of 100 decisions, 360 episodes each), without the randomization 87.9 against 85.4 (noise)
+  ; Meldog: 0.5 m/s and 0.13 m instead of 0.15 m/s and 0.05 m reduced episodes with a fall in MuJoCo (terrain grid,
+  ; steps up to 12 cm, the same 540 episodes) from 57 % to 35 % with randomized robot, friction and pushes and from
+  ; 19 % to 7 % without them: feet hang about 4 cm above the ground and the fall starts about 0.3 s later. A loaded
+  ; foot whose sensor loses the contact is pushed down with the same velocity
   contactSearchSettings
   {
-    velocity          0.15
-    maximumDepth      0.05
+    velocity          0.5
+    maximumDepth      0.13
     freeContactForces false
   }
 
