@@ -181,6 +181,9 @@ namespace legged_locomotion_rl
       /** Diverged MPC solutions of the last step (penalized) */
       size_t getMpcDivergences() const { return mpcDivergences_; }
 
+      /** MPC solutions diverged in a row until the last control step (0: it did not diverge or was not solved) */
+      size_t getConsecutiveMpcDivergences() const { return consecutiveMpcDivergences_; }
+
       /**
        * Names of the action elements, e.g. "stepping_frequency", "phase_offset_<end effector>" (relative to the
        * first end effector), "wrench_force_x"

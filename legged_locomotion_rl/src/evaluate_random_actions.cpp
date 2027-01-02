@@ -27,6 +27,9 @@
  *  - action groups: comma separated gait (stepping frequency, swing ratio), phases, gaits (phase offsets of a random
  *    gait of Meldog: trot, pace, bound or walk), swing, wrench, or none or all (without gaits).
  *    Other actions are constant: trot with swing parameters from the middle of ranges, no virtual wrench,
+ *  - episodes of a seed: random numbers of an episode (start place, robot, commands, pushes, noise, random actions)
+ *    depend only on the seed and the index of the episode, so programs with the same seed and the same number of
+ *    all episodes compare settings in the same episodes (scripts/compare_evaluations.py),
  *  - random phase offsets change every given number of decisions (default 1: every decision), other random
  *    actions in every decision,
  *  - action filter factor of the environment settings is replaced by the given one,
@@ -39,13 +42,20 @@
  *  - end effector history: duration [s] of the end effector states printed before every fall (every 0.01 s,
  *    default 0: none), see EndEffectorHistory,
  *  - WBC config file (default: legged_wbc.info of the robot), e.g. a copy without the search for the ground.
- * Prints the last decisions of every episode that ended before the time limit (FALL), a summary (RESULT), planned
- * touchdowns of all episodes by where the end effector was relative to the region of its planned foothold and how
- * many of them were late (RESULT touchdowns, see TouchdownStatistics) and falls of every leg layout (LAYOUT: end
- * effectors with the same phase offset) and change of the leg layout (CHANGE).
+ * Prints:
+ *  - every episode in one CSV line (EPISODE, names of the columns in the first one), with the probable cause of
+ *    a fall and all events before it (see FallAnalysis): "cause@time from the start of the fall [s] end effector
+ *    value" separated by ";",
+ *  - the last decisions of every episode that ended before the time limit (FALL),
+ *  - a summary (RESULT) with planned touchdowns of all episodes by where the end effector was relative to the region
+ *    of its planned foothold and how many of them were late (RESULT touchdowns, see TouchdownStatistics), falls by
+ *    their probable cause and how frequent events of the causes are before falls and without them (RESULT falls),
+ *  - falls of every leg layout (LAYOUT: end effectors with the same phase offset) and change of the leg layout
+ *    (CHANGE).
  */
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <deque>
@@ -66,9 +76,11 @@
 #include <terrain_model/core/TerrainPlane.hpp>
 #include <terrain_model/core/Types.hpp>
 
+#include <legged_locomotion_rl/core/FallAnalysis.hpp>
 #include <legged_locomotion_rl/core/LeggedEnvironment.hpp>
 #include <legged_locomotion_rl/core/LeggedEnvironmentSettings.hpp>
 #include <legged_locomotion_rl/core/TouchdownStatistics.hpp>
+#include <legged_locomotion_rl/core/TrainingLog.hpp>
 #include <legged_locomotion_rl/mujoco/MujocoScene.hpp>
 #include <legged_locomotion_rl/mujoco/MujocoSimulator.hpp>
 #include <legged_locomotion_rl/mujoco/MujocoSimulatorSettings.hpp>
@@ -89,6 +101,21 @@ namespace
 
   // Planned foothold closer than this to the edge of its region is at the edge [m]
   constexpr double footholdEdgeMargin = 0.01;
+
+  // Missed contact of an end effector higher than this above the terrain at the planned touchdown: hanging leg [m]
+  constexpr double hangingLegHeight = 0.05;
+
+  FallAnalysis::Settings getFallAnalysisSettings()
+  {
+    FallAnalysis::Settings settings;
+    settings.window = 1.0;
+    settings.fallTilt = 20.0 * M_PI / 180.0;
+    settings.fallDrop = 0.1;
+    settings.missingContactDuration = lateTouchdownDuration;
+    settings.earlyContactDuration = 0.05;
+    settings.footholdEdgeMargin = footholdEdgeMargin;
+    return settings;
+  }
 
   struct Counter
   {
@@ -115,8 +142,16 @@ namespace
     // Planned touchdowns of every category
     TouchdownStatistics::Counters touchdowns{};
 
+    // Probable causes of falls, falls of every cause chosen for a hanging leg, falls by their start
+    FallAnalysis::Counters fallCauses;
+    std::array<size_t, FallAnalysis::CAUSE_NUMBER> hangingLegFalls{};
+    std::map<std::string, size_t> fallStarts;
+
     void add(const Results& other)
     {
+      fallCauses.add(other.fallCauses);
+      for(size_t i = 0; i < hangingLegFalls.size(); ++i) hangingLegFalls[i] += other.hangingLegFalls[i];
+      for(const auto& [name, number]: other.fallStarts) fallStarts[name] += number;
       TouchdownStatistics::add(touchdowns, other.touchdowns);
       episodes += other.episodes;
       decisions += other.decisions;
@@ -224,6 +259,15 @@ namespace
     return positions;
   }
 
+  // Height of the lowest point of the end effector geom (of its bounding sphere if it is not a sphere) above the
+  // terrain of the scene [m]
+  double getClearance(const MujocoSimulator& simulator, int geom, const Eigen::Vector3d& center)
+  {
+    const mjModel& model = simulator.getModel();
+    const double radius = model.geom_type[geom] == mjGEOM_SPHERE ? model.geom_size[3 * geom] : model.geom_rbound[geom];
+    return center.z() - radius - simulator.getScene().getTerrainHeight(center.x(), center.y());
+  }
+
   const MujocoSimulator& getMujocoSimulator(const LeggedEnvironment& environment)
   {
     const auto* simulator = dynamic_cast<const MujocoSimulator*>(&environment.getSimulator());
@@ -289,7 +333,6 @@ namespace
 
         const auto& controller = environment_.getController();
         const mjModel& model = simulator_->getModel();
-        const mjData& data = simulator_->getData();
         const MujocoScene& scene = simulator_->getScene();
 
         // Actuators at their limits (scaled by the motor strengths)
@@ -321,24 +364,21 @@ namespace
           << " saturated " << saturated;
         for(size_t i = 0; i < geoms_.size(); ++i)
         {
-          const int geom = geoms_[i];
-          const mjtNum* center = data.geom_xpos + 3 * geom;
-          const double radius = model.geom_type[geom] == mjGEOM_SPHERE ? model.geom_size[3 * geom] :
-            model.geom_rbound[geom];
-          const double sceneHeight = scene.getTerrainHeight(center[0], center[1]);
+          const Eigen::Vector3d& center = positions[i];
+          const double sceneHeight = scene.getTerrainHeight(center.x(), center.y());
 
           // Height of the MPC terrain plane at the end effector
-          const terrain_model::vector3_t position(center[0], center[1], center[2]);
-          const auto plane = simulator_->getTerrain().getLocalTerrainAtPositionInWorldAlongGravity(position);
+          const auto plane = simulator_->getTerrain().getLocalTerrainAtPositionInWorldAlongGravity(center);
           const terrain_model::vector3_t normal = plane.getSurfaceNormalInWorld();
           const terrain_model::vector3_t& point = plane.getPosition();
-          const double planeHeight = point.z() - (normal.x() * (center[0] - point.x())
-            + normal.y() * (center[1] - point.y())) / normal.z();
+          const double planeHeight = point.z() - (normal.x() * (center.x() - point.x())
+            + normal.y() * (center.y() - point.y())) / normal.z();
 
           line << " | " << simulator_->getEndEffectorNames()[i] << " " << plannedFlags[i] << wbcFlags[i]
             << state.contacts[i] << searchFlags[i] << " F " << std::setprecision(0)
             << (pointContacts ? desiredInput(3 * i + 2) : std::numeric_limits<double>::quiet_NaN()) << "/"
-            << normalForces[i] << std::setprecision(3) << " c " << center[2] - radius - sceneHeight << " e "
+            << normalForces[i] << std::setprecision(3) << " c "
+            << getClearance(*simulator_, geoms_[i], center) << " e "
             << planeHeight - sceneHeight << " td ";
           if(std::isfinite(timesToTouchdown[i]))
           {
@@ -384,6 +424,80 @@ namespace
       double nextTime_ = -std::numeric_limits<double>::infinity();
   };
 
+  // State of the base for the fall analysis, height above the mean terrain height of the scene under end effectors
+  FallAnalysis::BaseState getBaseState(const LeggedEnvironment& environment, const MujocoSimulator& simulator,
+    const std::vector<Eigen::Vector3d>& endEffectorPositions)
+  {
+    const auto& state = simulator.getState();
+    double terrainHeight = 0.0;
+    for(const auto& position: endEffectorPositions)
+    {
+      terrainHeight += simulator.getScene().getTerrainHeight(position.x(), position.y())
+        / static_cast<double>(endEffectorPositions.size());
+    }
+    FallAnalysis::BaseState base;
+    base.time = state.time;
+    base.height = state.basePosition.z() - terrainHeight;
+    base.tilt = std::acos(std::clamp((state.baseOrientation * Eigen::Vector3d::UnitZ()).z(), -1.0, 1.0));
+    base.pushForce = environment.getPushForce().norm();
+    base.mpcDiverged = environment.getConsecutiveMpcDivergences() > 0;
+    return base;
+  }
+
+  std::vector<FallAnalysis::EndEffectorState> getEndEffectorStates(const LeggedEnvironment& environment,
+    const MujocoSimulator& simulator, const std::vector<int>& geoms, const std::vector<Eigen::Vector3d>& positions)
+  {
+    const auto& controller = environment.getController();
+    std::vector<FallAnalysis::EndEffectorState> states(geoms.size());
+    for(size_t i = 0; i < geoms.size(); ++i)
+    {
+      auto& state = states[i];
+      state.plannedContact = controller.getPlannedContactFlags()[i];
+      state.measuredContact = simulator.getState().contacts[i];
+      state.timeToTouchdown = controller.getTimesToTouchdown()[i];
+      state.clearance = getClearance(simulator, geoms[i], positions[i]);
+      state.plannedPosition = controller.getDesiredEndEffectorPositions()[i];
+      state.position = positions[i];
+    }
+    return states;
+  }
+
+  // Names of the columns of EPISODE lines
+  const std::string episodeColumns = "seed,episode,start_place,decisions,reward,mpc_divergences,terminated,"
+    "termination_reason,fall_start,fall_start_time,cause,events";
+
+  // CSV line of an ended episode
+  std::string getEpisodeLine(unsigned seed, size_t episodeIndex, const LeggedEnvironment::EpisodeStatistics& episode,
+    const FallAnalysis::Report& report, const std::vector<std::string>& endEffectorNames)
+  {
+    std::ostringstream events;
+    events << std::setprecision(3);
+    for(const auto& event: report.events)
+    {
+      events << (events.tellp() > 0 ? ";" : "") << FallAnalysis::getCauseNames()[event.cause] << "@"
+        << event.start - report.fallStartTime << " " << (event.endEffector < 0 ? "robot" :
+        endEffectorNames[static_cast<size_t>(event.endEffector)]) << " " << event.value;
+    }
+    std::ostringstream line;
+    line << "EPISODE " << seed << "," << episodeIndex << "," << TrainingLog::toCsvField(episode.startPlace) << ","
+      << episode.decisions << "," << episode.reward << "," << episode.mpcDivergences << "," << episode.terminated;
+    if(episode.terminated)
+    {
+      // Reasons can have line breaks (messages of solvers), an episode is one line of the log
+      std::string reason = episode.terminationReason;
+      std::replace(reason.begin(), reason.end(), '\n', ' ');
+      line << "," << TrainingLog::toCsvField(reason) << "," << FallAnalysis::getFallStartName(report.fallStart) << ","
+        << report.fallStartTime << "," << TrainingLog::toCsvField(FallAnalysis::getCauseNames()[report.cause]) << ","
+        << TrainingLog::toCsvField(events.str());
+    }
+    else
+    {
+      line << ",,,,,";
+    }
+    line << "\n";
+    return line.str();
+  }
+
   // Nominal simulator model, no pushes, one velocity command per episode, no observation noise
   void disableRobustness(LeggedEnvironmentSettings& settings, MujocoSimulatorSettings& simulatorSettings)
   {
@@ -404,7 +518,8 @@ namespace
   }
 
   Results runEpisodes(LeggedEnvironment& environment, size_t episodes, const std::vector<size_t>& randomElements,
-    bool randomGaits, size_t phaseChangeDecisions, unsigned seed, double endEffectorHistoryDuration)
+    bool randomGaits, size_t phaseChangeDecisions, unsigned seed, size_t firstEpisodeIndex,
+    double endEffectorHistoryDuration)
   {
     std::unique_ptr<EndEffectorHistory> endEffectorHistory;
     if(endEffectorHistoryDuration > 0.0)
@@ -412,18 +527,27 @@ namespace
       endEffectorHistory = std::make_unique<EndEffectorHistory>(environment, endEffectorHistoryDuration);
     }
 
-    // Planned touchdowns of all episodes
+    // Planned touchdowns of all episodes and causes of falls
     const auto& simulator = getMujocoSimulator(environment);
     const auto endEffectorGeoms = getEndEffectorGeoms(simulator);
     TouchdownStatistics touchdownStatistics(environment.getController().getEndEffectorNumber(),
       lateTouchdownDuration, footholdEdgeMargin);
+    FallAnalysis fallAnalysis(environment.getController().getEndEffectorNumber(), getFallAnalysisSettings());
     environment.setControlStepCallback([&]()
     {
       const auto& controller = environment.getController();
       const auto& state = simulator.getState();
+      const auto positions = getEndEffectorPositions(simulator, endEffectorGeoms);
+
+      // Not finite state ends the episode, there is no terrain under it
+      const bool finite = state.basePosition.allFinite() && std::all_of(positions.begin(), positions.end(),
+        [](const Eigen::Vector3d& position) {return position.allFinite();});
+      if(!finite) return;
+
       touchdownStatistics.update(state.time, controller.getPlannedContactFlags(), state.contacts,
-        controller.getPlannedFootholds(), controller.getDesiredEndEffectorPositions(),
-        getEndEffectorPositions(simulator, endEffectorGeoms));
+        controller.getPlannedFootholds(), controller.getDesiredEndEffectorPositions(), positions);
+      fallAnalysis.update(getBaseState(environment, simulator, positions),
+        getEndEffectorStates(environment, simulator, endEffectorGeoms, positions), controller.getPlannedFootholds());
       if(endEffectorHistory)
       {
         endEffectorHistory->record();
@@ -433,7 +557,7 @@ namespace
     const auto& endEffectorNames = environment.getController().getEndEffectorNames();
     const auto gaits = randomGaits ? getMeldogGaits(endEffectorNames) : std::vector<std::vector<double>>();
 
-    std::mt19937 generator(seed);
+    std::mt19937 generator;
     const auto uniform = [&generator](double minimum, double maximum)
     {
       return std::uniform_real_distribution<double>(0.0, 1.0)(generator) * (maximum - minimum) + minimum;
@@ -442,8 +566,14 @@ namespace
     Results results;
     for(size_t episode = 0; episode < episodes; ++episode)
     {
+      // Own random numbers of every episode, other episodes and their lengths do not change them
+      const size_t episodeIndex = firstEpisodeIndex + episode;
+      std::seed_seq episodeSeed{seed, static_cast<unsigned>(episodeIndex)};
+      generator.seed(episodeSeed);
+
       environment.reset(uniform);
       touchdownStatistics.clear();
+      fallAnalysis.clear();
       if(endEffectorHistory)
       {
         endEffectorHistory->clear();
@@ -513,6 +643,21 @@ namespace
           << state.contacts.to_string().substr(state.contacts.size() - definitions::END_EFFECTOR_NUMBER)
           << " divergences " << environment.getMpcDivergences() << "\n";
       }
+
+      const auto fallReport = fallAnalysis.getReport(environment.isTerminated());
+      results.fallCauses.add(fallReport);
+      if(environment.isTerminated())
+      {
+        ++results.fallStarts[FallAnalysis::getFallStartName(fallReport.fallStart)];
+        const bool hangingLeg = std::any_of(fallReport.events.begin(), fallReport.events.end(), [&](const auto& event)
+        {
+          return FallAnalysis::isMissedContact(event.cause) && event.cause == fallReport.cause &&
+            event.value > hangingLegHeight;
+        });
+        if(hangingLeg) ++results.hangingLegFalls[fallReport.cause];
+      }
+      std::cout << getEpisodeLine(seed, episodeIndex, environment.getEpisodeStatistics(), fallReport, endEffectorNames)
+        << std::flush;
 
       // Last decisions before the end of the episode
       if(environment.isTerminated())
@@ -603,6 +748,8 @@ int main(int argc, char** argv)
     std::cout << "Scene " << sceneFile << " and its terrain created in " << std::chrono::duration<double>(
       std::chrono::steady_clock::now() - terrainStart).count() << " s" << std::endl;
 
+    std::cout << "EPISODE " << episodeColumns << std::endl;
+
     Results results;
     bool failed = false;
     std::mutex mutex;
@@ -615,7 +762,7 @@ int main(int argc, char** argv)
         {
           LeggedEnvironment environment(settings, controllerSettings, simulatorFactory());
           const Results part = runEpisodes(environment, episodes, randomElements, randomGaits, phaseChangeDecisions,
-            seed + static_cast<unsigned>(i), endEffectorHistoryDuration);
+            seed, i * episodes, endEffectorHistoryDuration);
           const std::lock_guard<std::mutex> lock(mutex);
           results.add(part);
         }
@@ -671,6 +818,35 @@ int main(int argc, char** argv)
         << " (" << percent(counter.touchdowns, touchdowns) << " %), late: " << counter.late << " ("
         << percent(counter.late, counter.touchdowns) << " % of them, " << percent(counter.late, lateTouchdowns)
         << " % of late touchdowns)";
+    }
+
+    // Probable causes of falls, events without a fall show how frequent they are in the normal walking
+    std::cout << "\nRESULT falls with the robot";
+    std::string separator = " ";
+    for(const auto& [name, number]: results.fallStarts)
+    {
+      std::cout << separator << name << ": " << number;
+      separator = ", ";
+    }
+    const auto fallSettings = getFallAnalysisSettings();
+    std::cout << "\nRESULT falls by the probable cause, in brackets: events in " << fallSettings.window
+      << " s before the start of a fall (" << results.fallCauses.falls << " falls) and in other "
+      << fallSettings.window << " s windows (" << results.fallCauses.referenceWindows << ")";
+    for(size_t i = 0; i < FallAnalysis::CAUSE_NUMBER; ++i)
+    {
+      const auto cause = static_cast<FallAnalysis::Cause>(i);
+      const auto& counter = results.fallCauses.causes[i];
+      std::cout << "\nRESULT falls, " << FallAnalysis::getCauseNames()[i] << ": " << counter.falls << " ("
+        << percent(counter.falls, results.fallCauses.falls) << " %)";
+      if(FallAnalysis::isMissedContact(cause))
+      {
+        std::cout << ", higher than " << hangingLegHeight << " m: " << results.hangingLegFalls[i];
+      }
+      if(cause != FallAnalysis::CONTROLLER_FAILED && cause != FallAnalysis::NOT_KNOWN)
+      {
+        std::cout << " (" << percent(counter.fallEvents, results.fallCauses.falls) << " % before falls, "
+          << percent(counter.referenceEvents, results.fallCauses.referenceWindows) << " % otherwise)";
+      }
     }
 
     // Leg layouts sorted by decisions, changes by falls (most frequent first)

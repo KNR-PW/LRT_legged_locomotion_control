@@ -77,6 +77,7 @@ set(RL_TOOLS_COMPILE_OPTIONS -Wno-unused-parameter -Wno-unused-variable -Wno-unu
 
 # Environment without RLtools
 add_library(${PROJECT_NAME}
+  src/core/FallAnalysis.cpp
   src/core/LeggedEnvironment.cpp
   src/core/LeggedEnvironmentSettings.cpp
   src/core/TerrainSampling.cpp
@@ -188,7 +189,8 @@ install(
 )
 
 # Plots of a training (ros2 run legged_locomotion_rl plot_training.py <training directory>)
-install(PROGRAMS scripts/plot_training.py
+# Comparison of two evaluations of random actions in the same episodes (compare_evaluations.py)
+install(PROGRAMS scripts/plot_training.py scripts/compare_evaluations.py
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -237,6 +239,12 @@ if(BUILD_TESTING)
     test/TouchdownStatisticsTest.cpp
   )
   target_link_libraries(${PROJECT_NAME}_TouchdownStatisticsTest ${PROJECT_NAME})
+
+  # Probable causes of falls (without the MPC)
+  ament_add_gtest(${PROJECT_NAME}_FallAnalysisTest
+    test/FallAnalysisTest.cpp
+  )
+  target_link_libraries(${PROJECT_NAME}_FallAnalysisTest ${PROJECT_NAME})
 
   if(MUJOCO_FOUND)
     foreach(Test IN ITEMS MujocoSimulatorTest MujocoEnvironmentTest)
